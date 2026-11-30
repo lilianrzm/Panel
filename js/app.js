@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '18 · 30/11/2026';
+  const APP_VERSION = '19 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -444,6 +444,55 @@
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
   const estColor = id => cssVar('--st-' + id);
 
+  // ================= Dimensiones para agrupar (tablero, tablas dinámicas) =================
+  const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const DIM_FILTER = { estatus: 'dEstatus', responsable: 'dResponsable', dependencia: 'dDependencia', prioridad: 'dPrioridad', medio: 'dMedio', fuente: 'dFuente', colonia: 'dColonia' };
+  function dimDefs() {
+    const rmap = responsablesMap();
+    const csm = colSecMap();
+    const simple = (field, none) => ({ key: g => (g[field] || '').trim() || '~', label: (k, g) => k === '~' ? none : (g[field] || '').trim() });
+    return {
+      estatus: { name: 'Estado', key: g => g.estatus, label: k => ESTATUS_LABEL[k] || k, order: ESTATUS.map(e => e.id), color: k => estColor(k) },
+      responsable: { name: 'Responsable', key: g => norm(g.responsable) || '~', label: (k, g) => k === '~' ? 'Sin asignar' : (rmap.get(k) || g.responsable) },
+      dependencia: Object.assign({ name: 'Dependencia' }, simple('dependencia', 'Sin especificar')),
+      prioridad: { name: 'Prioridad', key: g => g.prioridad || '~', label: k => PRIORIDAD_LABEL[k] || 'Sin especificar', order: ['alta', 'media', 'baja', '~'], color: k => ({ alta: '#b91c1c', media: '#d97706', baja: '#64748b' })[k] || GRAY },
+      medio: Object.assign({ name: 'Medio de recepción' }, simple('medio', 'Sin especificar')),
+      fuente: Object.assign({ name: 'Fuente de ingreso' }, simple('fuente', 'Sin especificar')),
+      colonia: { name: 'Colonia', key: g => MapaGeo.normColonia(g.colonia) || '~', label: (k, g) => k === '~' ? 'Sin colonia' : g.colonia },
+      zona: { name: 'Zona (código postal)', key: g => cpDe(g) || '~', label: k => k === '~' ? 'Sin zona' : 'CP ' + k },
+      seccion: { name: 'Sección', key: g => seccionDe(g, csm).sec || '~', label: k => k === '~' ? 'Sin sección' : 'Sección ' + k, sortKey: true },
+      tipo: Object.assign({ name: 'Tipo de apoyo' }, simple('tipo', 'Sin especificar')),
+      municipio: { name: 'Municipio', key: g => norm(g.municipio) || '~', label: (k, g) => k === '~' ? 'Sin especificar' : g.municipio },
+      mes: { name: 'Mes de ingreso', key: g => (g.fechaIngreso || '').slice(0, 7) || '~', label: k => { if (k === '~') return 'Sin fecha'; const [y, m] = k.split('-'); return `${MESES_CORTOS[Number(m) - 1]} ${y}`; }, sortKey: true },
+    };
+  }
+  // Agrupa una lista por dimensión → [{ key, label, total, vencidas, monto, est, color }]
+  function groupByDim(list, dimId, defs = dimDefs()) {
+    const d = defs[dimId];
+    const map = new Map();
+    list.forEach(g => {
+      const k = d.key(g);
+      let grp = map.get(k);
+      if (!grp) { grp = { key: k, label: d.label(k, g), total: 0, vencidas: 0, monto: 0, est: {} }; map.set(k, grp); }
+      grp.total++;
+      if (isVencida(g)) grp.vencidas++;
+      grp.monto += Number(g.monto) || 0;
+      grp.est[g.estatus] = (grp.est[g.estatus] || 0) + 1;
+    });
+    let arr = [...map.values()];
+    if (d.order) arr.sort((a, b) => d.order.indexOf(a.key) - d.order.indexOf(b.key));
+    else if (d.sortKey) arr.sort((a, b) => (a.key === '~') - (b.key === '~') || a.key.localeCompare(b.key, 'es', { numeric: true }));
+    else arr.sort((a, b) => (a.key === '~') - (b.key === '~') || b.total - a.total);
+    let ci = 0;
+    arr.forEach(g => { g.color = g.key === '~' ? GRAY : d.color ? d.color(g.key) : PALETTE[ci++ % PALETTE.length]; });
+    return arr;
+  }
+  function dimFilterSet(dim, key) {
+    const id = DIM_FILTER[dim];
+    if (!id || key === '__otros' || (key === '~' && dim !== 'responsable')) return;
+    toggleDash(id, key);
+  }
+
   function respGroups(list) {
     const names = responsablesMap();
     const groups = new Map();
@@ -541,18 +590,24 @@
     const estSlices = ESTATUS.map(e => ({ key: e.id, label: e.label, value: Lc.filter(g => g.estatus === e.id).length, color: estColor(e.id) }));
     renderChart('estado', estSlices, df.estatus !== 'vencidas' ? df.estatus : '');
 
-    // Dona y barras por responsable
-    const rg = respGroups(Lr);
-    const top = rg.filter(r => r.key !== '~').slice(0, 9);
-    const rest = rg.filter(r => r.key !== '~').slice(9);
+    // Dona y barras por la dimensión elegida (responsable, dependencia…)
+    const defs = dimDefs();
+    const dim = dashDim('dim'), dim2 = dashDim('dim2');
+    $('dDim').value = dim; $('dDim2').value = dim2;
+    const without = d => applyFilters(data.gestiones, Object.assign({}, df, DIM_FILTER[d] ? { [{ dResponsable: 'responsable', dDependencia: 'dependencia', dPrioridad: 'prioridad', dMedio: 'medio', dFuente: 'fuente', dColonia: 'colonia' }[DIM_FILTER[d]]]: '' } : {}));
+    const selOf = d => ({ responsable: df.responsable, dependencia: df.dependencia, prioridad: df.prioridad, medio: df.medio, fuente: df.fuente, colonia: df.colonia })[d] || '';
+    const rg = groupByDim(without(dim), dim, defs);
+    const named = rg.filter(r => r.key !== '~');
+    const respSlices = named.slice(0, 9).map(r => ({ key: r.key, label: r.label, value: r.total, color: r.color }));
+    if (named.length > 9) respSlices.push({ key: '__otros', label: `Otros (${named.length - 9})`, value: named.slice(9).reduce((a2, r) => a2 + r.total, 0), color: '#cbd5e1' });
     const sin = rg.find(r => r.key === '~');
-    const respSlices = top.map(r => ({ key: r.key, label: r.label, value: r.total, color: r.color }));
-    if (rest.length) respSlices.push({ key: '__otros', label: `Otros (${rest.length})`, value: rest.reduce((s, r) => s + r.total, 0), color: '#cbd5e1' });
-    if (sin) respSlices.push({ key: '~', label: 'Sin asignar', value: sin.total, color: GRAY });
-    renderChart('resp', respSlices, df.responsable);
+    if (sin) respSlices.push({ key: '~', label: sin.label, value: sin.total, color: GRAY });
+    ui.dimNow = dim;
+    renderChart('resp', respSlices, selOf(dim));
 
     $('barLegend').innerHTML = ESTATUS.map(e => `<span><i style="background:${estColor(e.id)}"></i>${e.label}</span>`).join('');
-    renderRespBars(respGroups(applyFilters(data.gestiones, Object.assign({}, df, { responsable: '' }))), df.responsable);
+    ui.dim2Now = dim2;
+    renderRespBars(groupByDim(without(dim2), dim2, defs).slice(0, 20), selOf(dim2));
 
     // Zonas con más gestiones
     const zonas = new Map();
@@ -657,6 +712,13 @@
   }
 
   // Barras que crecen o se encogen con animación (se reutilizan las filas)
+  function dashDim(k) { return (getPrefs().dash || {})[k] || 'responsable'; }
+  function setDashPref(k, v) {
+    const p = getPrefs();
+    p.dash = Object.assign({}, p.dash, { [k]: v });
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  }
+
   function renderRespBars(rg, selected) {
     const box = $('respBars');
     const empty = box.querySelector('.agenda-empty');
@@ -804,7 +866,7 @@
     const h = d.hits.find(s => ang >= s.a0 && ang < s.a1);
     if (!h) return;
     if (d.kind === 'estado') toggleDash('dEstatus', h.key);
-    else if (h.key !== '__otros') toggleDash('dResponsable', h.key);
+    else dimFilterSet(ui.dimNow, h.key);
   }
 
   function goGestiones(f) {
@@ -1406,8 +1468,31 @@
       });
       $('mapLegend').innerHTML = legendHtml();
     }
+    renderMapTable(view, groups);
     if (ui.mapSelected) showMapDetail(groups[ui.mapSelected] || null, view, ui.mapSelected);
     else $('mapDetail').innerHTML = '<p class="muted">Toca una zona del mapa para ver sus gestiones.</p>';
+  }
+
+  // Tabla con la información de cada zona del mapa
+  function renderMapTable(view, groups) {
+    const box = $('mapTable');
+    const rows = Object.values(groups).sort((a, b) => b.total - a.total);
+    if (!rows.length) { box.innerHTML = ''; return; }
+    const max = rows[0].total;
+    const est = (g, id) => g.items.filter(x => x.estatus === id).length;
+    const cols = g => {
+      const m = new Map();
+      g.items.forEach(x => { const k = MapaGeo.normColonia(x.colonia); if (k && !m.has(k)) m.set(k, x.colonia); });
+      const a = [...m.values()];
+      return a.slice(0, 4).join(', ') + (a.length > 4 ? ` y ${a.length - 4} más` : '');
+    };
+    const name = view === 'zona' ? 'Zona' : view === 'seccion' ? 'Sección' : 'Colonia';
+    box.innerHTML = `<h4>Información por ${name.toLowerCase()} (${rows.length})</h4><div class="table-wrap"><table class="table">
+      <thead><tr><th>${name}</th>${view !== 'colonia' ? '<th>Colonias con gestiones</th>' : ''}<th class="num">Total</th><th class="num">Capturado</th><th class="num">En curso</th><th class="num">Detenido</th><th class="num">Terminado</th><th class="num">Vencidas</th></tr></thead>
+      <tbody>${rows.map(g => `<tr data-map-key="${esc(g.key)}" class="${g.key === ui.mapSelected ? 'sel' : ''}">
+        <td class="nowrap"><span class="sw-dot" style="background:${MapaGeo.heatColor(g.total / max)}"></span>${esc(view === 'zona' ? 'CP ' + g.key : view === 'seccion' ? 'Secc. ' + g.key : g.label)}</td>
+        ${view !== 'colonia' ? `<td>${esc(cols(g))}</td>` : ''}
+        <td class="num"><strong>${g.total}</strong></td><td class="num">${est(g, 'capturado')}</td><td class="num">${est(g, 'curso')}</td><td class="num">${est(g, 'detenido')}</td><td class="num">${est(g, 'terminado')}</td><td class="num">${g.items.filter(isVencida).length}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   // Colonias cuyas gestiones no tienen sección y aún no se sabe dónde van
@@ -1667,6 +1752,7 @@
     { id: 'dependencia', label: 'Gráfica por dependencia' },
     { id: 'respEstado', label: 'Barras por responsable y estado' },
     { id: 'zonas', label: 'Colonias con más gestiones' },
+    { id: 'mapa', label: 'Mapa de calor con su tabla por zona' },
     { id: 'resumen', label: 'Tabla resumen (según “Agrupar por”)', def: true },
     { id: 'detalle', label: 'Lista de gestiones', def: true },
     { id: 'eventos', label: 'Próximos eventos' }
@@ -1697,7 +1783,7 @@
     { id: 'observaciones', label: 'Observaciones', w: 18, x: 50, get: g => g.observaciones, wrap: true }
   ];
   const DEFAULT_RCFG = () => ({
-    title: 'Reporte de gestiones', orient: 'h', chart: 'donut',
+    title: 'Reporte de gestiones', orient: 'h', chart: 'donut', mapView: 'zona', pivots: [],
     parts: REPORT_PARTS.filter(p => p.def).map(p => p.id),
     cols: REPORT_COLS.filter(c => c.basic).map(c => c.id)
   });
@@ -1705,7 +1791,11 @@
   function readBuilder() {
     return {
       title: $('rbTitle').value.trim() || 'Reporte de gestiones',
-      orient: $('rbOrient').value, chart: $('rbChart').value,
+      orient: $('rbOrient').value, chart: $('rbChart').value, mapView: $('rbMapView').value,
+      pivots: [...document.querySelectorAll('#rbPivots .pv-row')].map(r => ({
+        rows: r.querySelector('[data-pv="rows"]').value, cols: r.querySelector('[data-pv="cols"]').value,
+        val: r.querySelector('[data-pv="val"]').value, show: r.querySelector('[data-pv="show"]').value
+      })),
       parts: [...document.querySelectorAll('#rbParts input:checked')].map(i => i.value),
       cols: [...document.querySelectorAll('#rbCols input:checked')].map(i => i.value)
     };
@@ -1715,6 +1805,8 @@
     $('rbTitle').value = cfg.title;
     $('rbOrient').value = cfg.orient;
     $('rbChart').value = cfg.chart;
+    $('rbMapView').value = cfg.mapView || 'zona';
+    renderPivotRows(cfg.pivots || []);
     $('rbParts').innerHTML = REPORT_PARTS.map(p => `<label class="chk"><input type="checkbox" value="${p.id}"${cfg.parts.includes(p.id) ? ' checked' : ''}>${esc(p.label)}</label>`).join('');
     $('rbCols').innerHTML = REPORT_COLS.map(c => `<label class="chk"><input type="checkbox" value="${c.id}"${cfg.cols.includes(c.id) ? ' checked' : ''}>${esc(c.label)}</label>`).join('');
     const tpls = data.config.plantillas || [];
@@ -1722,7 +1814,73 @@
     $('rbDelTpl').classList.toggle('hidden', $('rbTpl').value === '');
     updateBuilderSummary();
   }
+  // ---- Tablas dinámicas ----
+  const PV_DIMS = ['dependencia', 'responsable', 'estatus', 'prioridad', 'colonia', 'zona', 'seccion', 'medio', 'fuente', 'tipo', 'municipio', 'mes'];
+  const PV_VALS = { count: 'Número de gestiones', monto: 'Monto estimado', vencidas: 'Vencidas' };
+  const PV_SHOW = { tabla: 'Tabla', barras: 'Gráfica de barras', circulo: 'Gráfica de círculo', 'tabla+barras': 'Tabla y barras' };
+  function renderPivotRows(pivots) {
+    const defs = dimDefs();
+    const opt = (sel, list, labels) => list.map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(labels[k] || (defs[k] && defs[k].name) || k)}</option>`).join('');
+    $('rbPivots').innerHTML = pivots.map((pv, i) => `<div class="pv-row" data-i="${i}">
+      <label>Filas<select class="input" data-pv="rows">${opt(pv.rows, PV_DIMS, {})}</select></label>
+      <label>Columnas<select class="input" data-pv="cols"><option value="">— ninguna —</option>${opt(pv.cols, PV_DIMS, {})}</select></label>
+      <label>Valor<select class="input" data-pv="val">${opt(pv.val, Object.keys(PV_VALS), PV_VALS)}</select></label>
+      <label>Mostrar como<select class="input" data-pv="show">${opt(pv.show, Object.keys(PV_SHOW), PV_SHOW)}</select></label>
+      <button type="button" class="pv-del" data-pv-del="${i}" aria-label="Quitar">✕</button></div>`).join('');
+    $('rbPivotsHint').classList.toggle('hidden', pivots.length > 0);
+  }
+  // Calcula una tabla dinámica: filas × columnas con el valor elegido
+  function computePivot(list, pv, defs = dimDefs()) {
+    const val = g => pv.val === 'monto' ? (Number(g.monto) || 0) : pv.val === 'vencidas' ? (isVencida(g) ? 1 : 0) : 1;
+    const rowsG = groupByDim(list, pv.rows, defs);
+    let colsG = pv.cols ? groupByDim(list, pv.cols, defs) : [];
+    const MAXC = 10;
+    let otros = false;
+    if (colsG.length > MAXC) { otros = true; colsG = colsG.slice(0, MAXC); }
+    const colIdx = new Map(colsG.map((c, i) => [c.key, i]));
+    const nC = colsG.length + (otros ? 1 : 0);
+    const rows = rowsG.map(r => ({ key: r.key, label: r.label, color: r.color, cells: new Array(nC).fill(0), total: 0 }));
+    const rowIdx = new Map(rows.map((r, i) => [r.key, i]));
+    const colTot = new Array(nC).fill(0);
+    let grand = 0;
+    list.forEach(g => {
+      const r = rows[rowIdx.get(defs[pv.rows].key(g))];
+      const v = val(g);
+      r.total += v;
+      grand += v;
+      if (pv.cols) {
+        const ck = defs[pv.cols].key(g);
+        const ci = colIdx.has(ck) ? colIdx.get(ck) : nC - 1;
+        r.cells[ci] += v;
+        colTot[ci] += v;
+      }
+    });
+    if (pv.val !== 'count' && !defs[pv.rows].order && !defs[pv.rows].sortKey) rows.sort((a, b) => b.total - a.total);
+    const colLabels = colsG.map(c => c.label).concat(otros ? ['Otros'] : []);
+    const fmt = v => pv.val === 'monto' ? money(v) : String(v);
+    const title = `${PV_VALS[pv.val]} por ${defs[pv.rows].name.toLowerCase()}${pv.cols ? ' y ' + defs[pv.cols].name.toLowerCase() : ''}`;
+    return { title, rowName: defs[pv.rows].name, colLabels, rows, colTot, grand, fmt };
+  }
+  function renderPivotPreview() {
+    const cfg = readBuilder();
+    const box = $('rbPreview');
+    if (!cfg.pivots.length) { box.classList.add('hidden'); return; }
+    const list = applyFilters(data.gestiones, reportFilters());
+    const defs = dimDefs();
+    $('rbPreviewBody').innerHTML = cfg.pivots.map(pv => {
+      const P = computePivot(list, pv, defs);
+      const max = Math.max(1, ...P.rows.flatMap(r => P.colLabels.length ? r.cells : [r.total]));
+      const shade = v => v ? `background:rgba(37,99,235,${(0.08 + 0.32 * v / max).toFixed(2)})` : '';
+      return `<div class="pv-table"><h4>${esc(P.title)} <span class="muted">· ${esc(PV_SHOW[pv.show])} en el PDF</span></h4><div class="table-wrap"><table class="table">
+        <thead><tr><th>${esc(P.rowName)}</th>${P.colLabels.map(c => `<th class="num">${esc(c)}</th>`).join('')}<th class="num">Total</th></tr></thead>
+        <tbody>${P.rows.slice(0, 60).map(r => `<tr><td><span class="sw-dot" style="background:${r.color}"></span>${esc(r.label)}</td>${r.cells.slice(0, P.colLabels.length).map(v => `<td class="num heat" style="${shade(v)}">${v ? esc(P.fmt(v)) : '—'}</td>`).join('')}<td class="num"><strong>${esc(P.fmt(r.total))}</strong></td></tr>`).join('')}
+        <tr class="total-row"><td>Total</td>${P.colTot.slice(0, P.colLabels.length).map(v => `<td class="num">${esc(P.fmt(v))}</td>`).join('')}<td class="num">${esc(P.fmt(P.grand))}</td></tr></tbody></table></div></div>`;
+    }).join('');
+    box.classList.remove('hidden');
+  }
+
   function updateBuilderSummary() {
+    renderPivotPreview();
     const c = readBuilder();
     const n = applyFilters(data.gestiones, reportFilters()).length;
     $('rbSummary').textContent = `${plural(n, 'gestión').replace('gestións', 'gestiones')} con los filtros · ${c.parts.length} ${c.parts.length === 1 ? 'parte' : 'partes'} · ${c.cols.length} columnas`;
@@ -1736,7 +1894,8 @@
   const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
 
   // Arma el PDF con las partes elegidas
-  function buildReportPdf(list, cfg, { filtersText = '', groupBy = null, groupRows = null } = {}) {
+  function buildReportPdf(list, cfg, opts2 = {}) {
+    const { filtersText = '', groupBy = null, groupRows = null } = opts2;
     const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
     const brand = getPrefs().tema === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
     const vertical = cfg.orient === 'v';
@@ -1848,6 +2007,41 @@
       if (zt.length) { sub('Colonias con más gestiones'); doc.bars(zt.map(x => ({ label: x.label, value: x.value, color: '#dc2626' })), { labelW: vertical ? 150 : 190 }); }
     }
 
+    if (has('mapa') && opts2.mapGeo) drawMapPdf(doc, list, cfg.mapView || 'zona', opts2.mapGeo, { vertical, brand, sub });
+
+    // Tablas dinámicas y gráficas a la medida
+    (cfg.pivots || []).forEach(pv => {
+      const P = computePivot(list, pv);
+      sub(P.title);
+      if (pv.show === 'circulo') {
+        const named = P.rows.filter(r => r.key !== '~');
+        const sl = named.slice(0, 9).map(r => ({ label: r.label, value: r.total, color: r.color }));
+        if (named.length > 9) sl.push({ label: `Otros (${named.length - 9})`, value: named.slice(9).reduce((a2, r) => a2 + r.total, 0), color: '#cbd5e1' });
+        const sinR = P.rows.find(r => r.key === '~');
+        if (sinR) sl.push({ label: sinR.label, value: sinR.total, color: GRAY });
+        const bh = 175;
+        doc.ensure(bh + 10);
+        const y = doc.y;
+        doc.rect(M, y, TW, bh, { stroke: '#d9dee5' });
+        const centro = P.fmt(P.grand);
+        doc.donut(M + 95, y + 88, 62, 38, sl, { center: centro.length > 7 ? '' : centro, sub: ({ monto: 'monto total', vencidas: 'vencidas', count: 'gestiones' })[pv.val] });
+        doc.legend(M + 190, y + 20, Math.min(TW - 210, 420), sl);
+        doc.y = y + bh + 14;
+      }
+      if (pv.show === 'barras' || pv.show === 'tabla+barras') {
+        doc.bars(P.rows.slice(0, 20).map(r => ({ label: r.label, value: pv.val === 'monto' ? Math.round(r.total) : r.total, color: r.color, suffix: pv.val === 'monto' ? '' : `  (${P.grand ? Math.round(r.total / P.grand * 100) : 0}%)` })), { labelW: vertical ? 150 : 210 });
+      }
+      if (pv.show === 'tabla' || pv.show === 'tabla+barras') {
+        const nC = P.colLabels.length;
+        const first = nC ? (vertical ? 0.26 : 0.24) : 0.6;
+        const rest = (1 - first) / (nC + 1);
+        const cols = [{ header: P.rowName, w: first, wrap: true, maxLines: 2 }, ...P.colLabels.map(c => ({ header: c, w: rest, align: 'right' })), { header: 'Total', w: rest, align: 'right', bold: true }];
+        const size = nC > 8 ? 6.5 : nC > 5 ? 7.2 : 8;
+        doc.table(cols, P.rows.map(r => [r.label, ...r.cells.slice(0, nC).map(v => v ? P.fmt(v) : '—'), P.fmt(r.total)]),
+          { headFill: brand, size, rowH: size + 7, totalRow: ['Total', ...P.colTot.slice(0, nC).map(v => P.fmt(v)), P.fmt(P.grand)] });
+      }
+    });
+
     if (has('resumen') && groupBy && groupRows && groupRows.length) {
       sub(`Resumen por ${GROUP_LABEL[groupBy].toLowerCase()}`);
       const cols = [{ header: GROUP_LABEL[groupBy], w: vertical ? 0.26 : 0.30 }, { header: 'Total', w: 0.07, align: 'right' }, { header: '%', w: 0.06, align: 'right' },
@@ -1897,13 +2091,74 @@
     return doc.blob({ footer: `${name} · ${cfg.title} · ${fmtDate(today())}` });
   }
 
+  // Mapa de calor dentro del PDF + tabla por zona
+  function drawMapPdf(doc, list, view, geo, { vertical, brand, sub }) {
+    const M = doc.M, TW = doc.contentW;
+    MapaGeo.setPalette(heatPalette());
+    const groups = mapGroups(view, list);
+    const keys = Object.keys(groups);
+    if (!keys.length) return;
+    const max = Math.max(1, ...keys.map(k => groups[k].total));
+    const cosLat = Math.cos(28.6 * Math.PI / 180);
+    const proj = c => [c[0] * cosLat, -c[1]];
+    const keyOf = f => {
+      const pr = f.properties || {};
+      if (view === 'zona') return MapaGeo.normCp(pr.CP || pr.d_codigo || pr.cp);
+      return MapaGeo.normSeccion(pr.SECCION || pr.seccion || pr.CVE_SECC);
+    };
+    const shapes = geo.features.filter(f => f.geometry && /Polygon/.test(f.geometry.type)).map(f => {
+      const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+      const rings = polys.flatMap(pl => pl.map(r => r.map(proj)));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      rings.forEach(r => r.forEach(([x, y]) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }));
+      return { key: keyOf(f), rings, bb: [x0, y0, x1, y1] };
+    });
+    const withData = shapes.filter(s2 => groups[s2.key]);
+    if (!withData.length) return;
+    let bx0 = Math.min(...withData.map(s2 => s2.bb[0])), by0 = Math.min(...withData.map(s2 => s2.bb[1]));
+    let bx1 = Math.max(...withData.map(s2 => s2.bb[2])), by1 = Math.max(...withData.map(s2 => s2.bb[3]));
+    const padX = (bx1 - bx0) * 0.12 || 0.01, padY = (by1 - by0) * 0.12 || 0.01;
+    bx0 -= padX; bx1 += padX; by0 -= padY; by1 += padY;
+    const boxH = vertical ? 330 : 300;
+    sub(`Mapa de calor por ${view === 'zona' ? 'zona de la colonia (código postal)' : 'sección electoral'}`);
+    doc.ensure(boxH + 30);
+    const top = doc.y;
+    const scale = Math.min(TW / (bx1 - bx0), boxH / (by1 - by0));
+    const ox = M + (TW - (bx1 - bx0) * scale) / 2, oy = top + (boxH - (by1 - by0) * scale) / 2;
+    const P = ([x, y]) => [ox + (x - bx0) * scale, oy + (y - by0) * scale];
+    doc.rect(M, top, TW, boxH, { fill: '#f8fafc', stroke: '#d9dee5' });
+    doc.clip(M, top, TW, boxH);
+    shapes.forEach(s2 => {
+      if (s2.bb[2] < bx0 || s2.bb[0] > bx1 || s2.bb[3] < by0 || s2.bb[1] > by1) return;
+      const gr = groups[s2.key];
+      doc.poly(s2.rings.map(r => r.map(P)), { fill: gr ? MapaGeo.heatColor(gr.total / max) : '#e5e7eb', stroke: '#ffffff', lw: gr ? 0.6 : 0.3 });
+    });
+    doc.unclip();
+    doc.y = top + boxH + 6;
+    // Leyenda de colores
+    doc.text(M, doc.y + 1, 'Menos', { size: 7.5, color: '#6b7280' });
+    for (let i = 0; i < 5; i++) doc.rect(M + 32 + i * 22, doc.y, 22, 9, { fill: MapaGeo.heatColor((i + 1) / 5) });
+    doc.text(M + 32 + 5 * 22 + 6, doc.y + 1, 'Más gestiones', { size: 7.5, color: '#6b7280' });
+    doc.y += 20;
+    // Tabla por zona
+    const rows = keys.map(k => groups[k]).sort((a2, b2) => b2.total - a2.total);
+    const colLabels = g2 => { const m = new Map(); g2.items.forEach(x => { const k = MapaGeo.normColonia(x.colonia); if (k && !m.has(k)) m.set(k, x.colonia); }); return [...m.values()].join(', '); };
+    const est = (g2, id) => g2.items.filter(x => x.estatus === id).length;
+    doc.table([{ header: view === 'zona' ? 'Zona' : 'Sección', w: 0.11 }, { header: 'Colonias con gestiones', w: 0.37, wrap: true, maxLines: 2 }, { header: 'Total', w: 0.07, align: 'right', bold: true },
+      { header: 'Capturado', w: 0.09, align: 'right' }, { header: 'En curso', w: 0.09, align: 'right' }, { header: 'Detenido', w: 0.09, align: 'right' }, { header: 'Terminado', w: 0.09, align: 'right' }, { header: 'Vencidas', w: 0.09, align: 'right' }],
+      rows.map(g2 => [view === 'zona' ? 'CP ' + g2.key : 'Secc. ' + g2.key, colLabels(g2) || '—', g2.total, est(g2, 'capturado'), est(g2, 'curso'), est(g2, 'detenido'), est(g2, 'terminado'), g2.items.filter(isVencida).length]),
+      { headFill: brand, size: vertical ? 7.5 : 8 });
+  }
+
   async function exportPdf() {
     const { list, by, rows } = reportData();
     if (!list.length) return toast('No hay gestiones con estos filtros.');
     const cfg = readBuilder();
     if (!cfg.parts.length) return toast('Elige al menos una parte para incluir en el reporte.');
     await saveBuilder();
-    const blob = buildReportPdf(list, cfg, { filtersText: filtersDescription(), groupBy: by, groupRows: rows });
+    let mapGeo = null;
+    if (cfg.parts.includes('mapa')) { await loadColonias(); mapGeo = await getCarto(cfg.mapView || 'zona'); }
+    const blob = buildReportPdf(list, cfg, { filtersText: filtersDescription(), groupBy: by, groupRows: rows, mapGeo });
     const fname = (cfg.title || 'reporte').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'reporte';
     await deliverFile(blob, `${fname}-${today()}.pdf`);
   }
@@ -1927,6 +2182,15 @@
       rows: rows.map(r => [r.label, r.total, ...ESTATUS.map(e => r.est[e.id] || 0), r.vencidas, r.monto])
     });
     const fname = (cfg.title || 'reporte').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'reporte';
+    (cfg.pivots || []).forEach((pv, i) => {
+      const P = computePivot(list, pv);
+      const isMoney = pv.val === 'monto';
+      sheets.push({
+        name: `Dinámica ${i + 1}`,
+        columns: [{ header: P.rowName, width: 36 }, ...P.colLabels.map(c => ({ header: c, width: 14, type: isMoney ? 'money' : 'number' })), { header: 'Total', width: 14, type: isMoney ? 'money' : 'number' }],
+        rows: [...P.rows.map(r => [r.label, ...r.cells.slice(0, P.colLabels.length), r.total]), ['Total', ...P.colTot.slice(0, P.colLabels.length), P.grand]]
+      });
+    });
     await deliverFile(XLSX.build(sheets), `${fname}-${today()}.xlsx`);
   }
 
@@ -2096,13 +2360,15 @@
     $('donutEstado').addEventListener('click', e => donutClick('donutEstado', e));
     $('donutResp').addEventListener('click', e => donutClick('donutResp', e));
     $('legendEstado').addEventListener('click', e => { const li = e.target.closest('[data-est]'); if (li) toggleDash('dEstatus', li.dataset.est); });
-    $('legendResp').addEventListener('click', e => { const li = e.target.closest('[data-resp]'); if (li && li.dataset.resp !== '__otros') toggleDash('dResponsable', li.dataset.resp); });
-    $('respBars').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r) toggleDash('dResponsable', r.dataset.resp); });
+    $('legendResp').addEventListener('click', e => { const li = e.target.closest('[data-resp]'); if (li) dimFilterSet(ui.dimNow, li.dataset.resp); });
+    $('respBars').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r) dimFilterSet(ui.dim2Now, r.dataset.resp); });
+    $('dDim').addEventListener('change', () => { setDashPref('dim', $('dDim').value); if (ui.donuts.donutResp) ui.donuts.donutResp.prev = {}; $('barsResp').innerHTML = ''; renderDashboard(); });
+    $('dDim2').addEventListener('change', () => { setDashPref('dim2', $('dDim2').value); $('respBars').innerHTML = ''; renderDashboard(); });
     $('dViewList').addEventListener('click', () => goGestiones({}));
     $('dExportPdf').addEventListener('click', exportDashboardPdf);
     document.querySelectorAll('.icon-toggle[data-chart]').forEach(b => b.addEventListener('click', () => setChartMode(b.dataset.chart, b.dataset.next || 'bars')));
     $('barsEstado').addEventListener('click', e => { const r = e.target.closest('[data-est]'); if (r) toggleDash('dEstatus', r.dataset.est); });
-    $('barsResp').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r && r.dataset.resp !== '__otros') toggleDash('dResponsable', r.dataset.resp); });
+    $('barsResp').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r) dimFilterSet(ui.dimNow, r.dataset.resp); });
 
     // Mapa: ubicar colonias
     $('unplaced').addEventListener('click', async e => {
@@ -2127,6 +2393,13 @@
       p.heat = b.dataset.pal;
       localStorage.setItem(PREFS_KEY, JSON.stringify(p));
       renderMapa();
+    });
+    $('mapTable').addEventListener('click', e => {
+      const tr = e.target.closest('[data-map-key]');
+      if (!tr) return;
+      ui.mapSelected = tr.dataset.mapKey;
+      renderMapa();
+      $('mapArea').scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
     $('assignCancel').addEventListener('click', () => { ui.assignColonia = null; renderMapa(); });
     $('cfgColSecImport').addEventListener('change', e => { importColSec(e.target.files[0]); e.target.value = ''; });
@@ -2272,7 +2545,22 @@
     $('rClear').addEventListener('click', () => { R_IDS.forEach(id => { $(id).value = ''; }); renderReportes(); });
     $('rExcel').addEventListener('click', exportExcel);
     ['rbParts', 'rbCols'].forEach(id => $(id).addEventListener('change', saveBuilder));
-    ['rbTitle', 'rbOrient', 'rbChart'].forEach(id => $(id).addEventListener('change', saveBuilder));
+    ['rbTitle', 'rbOrient', 'rbChart', 'rbMapView'].forEach(id => $(id).addEventListener('change', saveBuilder));
+    $('rbPivots').addEventListener('change', saveBuilder);
+    $('rbPivots').addEventListener('click', e => {
+      const d = e.target.closest('[data-pv-del]');
+      if (!d) return;
+      const cfg = readBuilder();
+      cfg.pivots.splice(Number(d.dataset.pvDel), 1);
+      renderPivotRows(cfg.pivots);
+      saveBuilder();
+    });
+    $('rbAddPivot').addEventListener('click', () => {
+      const cfg = readBuilder();
+      cfg.pivots.push({ rows: 'dependencia', cols: 'estatus', val: 'count', show: 'tabla' });
+      renderPivotRows(cfg.pivots);
+      saveBuilder();
+    });
     const setCols = ids => { document.querySelectorAll('#rbCols input').forEach(i => { i.checked = ids.includes(i.value); }); saveBuilder(); };
     $('rbColsAll').addEventListener('click', () => setCols(REPORT_COLS.map(c => c.id)));
     $('rbColsBasic').addEventListener('click', () => setCols(REPORT_COLS.filter(c => c.basic).map(c => c.id)));
@@ -2354,6 +2642,7 @@
     ['fDependencia', 'gFilterDependencia', 'mDependencia', 'rDependencia', 'dDependencia', 'cDependencia', 'dirDependencia',
       'dResponsable', 'gFilterResponsable', 'mResponsable', 'rResponsable'].forEach(id => Combo.enhance($(id)));
     setupCollapsibles();
+    setupDashLayout();
     bind();
     loadColonias();
     if (!Vault.supported()) {
@@ -2366,6 +2655,102 @@
     showLock(Vault.exists() ? 'unlockForm' : 'setupForm');
     document.querySelectorAll('[data-app-version]').forEach(el => { el.textContent = 'Versión ' + APP_VERSION; });
     setupUpdates();
+  }
+
+  // ================= Tablero acomodable =================
+  const DEFAULT_LAYOUT = { order: ['cards', 'estado', 'grupo', 'grupoEstado', 'zonas', 'eventos'], hidden: [], full: ['cards', 'grupoEstado'] };
+  function dashLayout() {
+    const l = Object.assign({}, DEFAULT_LAYOUT, (getPrefs().dash || {}).layout || {});
+    DEFAULT_LAYOUT.order.forEach(id => { if (!l.order.includes(id)) l.order.push(id); });
+    return l;
+  }
+  function saveLayout(l) { setDashPref('layout', l); }
+  function applyLayout() {
+    const l = dashLayout();
+    const grid = $('dashGrid');
+    l.order.forEach(id => { const w = grid.querySelector(`[data-widget="${id}"]`); if (w) grid.appendChild(w); });
+    grid.querySelectorAll('.widget').forEach(w => {
+      const id = w.dataset.widget;
+      w.classList.toggle('hidden-w', l.hidden.includes(id));
+      w.classList.toggle('w-full', l.full.includes(id));
+    });
+    $('dHiddenChips').innerHTML = l.hidden.map(id => {
+      const w = grid.querySelector(`[data-widget="${id}"]`);
+      return `<span class="hidden-chip" data-show-widget="${id}">＋ ${esc(w ? w.dataset.name : id)}</span>`;
+    }).join('');
+  }
+  function currentLayoutFromDom() {
+    const grid = $('dashGrid');
+    const ws = [...grid.querySelectorAll('.widget')];
+    return {
+      order: ws.map(w => w.dataset.widget),
+      hidden: ws.filter(w => w.classList.contains('hidden-w')).map(w => w.dataset.widget),
+      full: ws.filter(w => w.classList.contains('w-full')).map(w => w.dataset.widget)
+    };
+  }
+  function setupDashLayout() {
+    const grid = $('dashGrid');
+    grid.querySelectorAll('.widget').forEach(w => {
+      const tools = document.createElement('div');
+      tools.className = 'w-tools';
+      tools.innerHTML = '<button type="button" class="w-drag" aria-label="Mover" title="Arrastra para mover">⠿</button><button type="button" data-w-size aria-label="Cambiar ancho" title="Cambiar ancho">↔</button><button type="button" data-w-hide aria-label="Ocultar" title="Ocultar">👁</button>';
+      const label = document.createElement('span');
+      label.className = 'w-label';
+      label.textContent = w.dataset.name;
+      w.append(tools, label);
+    });
+    applyLayout();
+    const editing = on => {
+      grid.classList.toggle('editing', on);
+      $('dEditTools').classList.toggle('hidden', !on);
+      $('dEditLayout').classList.toggle('hidden', on);
+      if (!on) renderDashboard();
+    };
+    $('dEditLayout').addEventListener('click', () => editing(true));
+    $('dLayoutDone').addEventListener('click', () => { saveLayout(currentLayoutFromDom()); editing(false); toast('Tablero acomodado'); });
+    $('dLayoutReset').addEventListener('click', () => { saveLayout(JSON.parse(JSON.stringify(DEFAULT_LAYOUT))); applyLayout(); });
+    $('dHiddenChips').addEventListener('click', e => {
+      const c = e.target.closest('[data-show-widget]');
+      if (!c) return;
+      grid.querySelector(`[data-widget="${c.dataset.showWidget}"]`).classList.remove('hidden-w');
+      saveLayout(currentLayoutFromDom()); applyLayout();
+    });
+    grid.addEventListener('click', e => {
+      const w = e.target.closest('.widget');
+      if (!w || !grid.classList.contains('editing')) return;
+      if (e.target.closest('[data-w-size]')) { w.classList.toggle('w-full'); saveLayout(currentLayoutFromDom()); renderDashboard(); }
+      else if (e.target.closest('[data-w-hide]')) { w.classList.add('hidden-w'); saveLayout(currentLayoutFromDom()); applyLayout(); }
+    });
+    // Arrastrar con el dedo o el mouse desde ⠿
+    let drag = null;
+    grid.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.w-drag');
+      if (!h || !grid.classList.contains('editing')) return;
+      e.preventDefault();
+      drag = h.closest('.widget');
+      drag.classList.add('dragging');
+      h.setPointerCapture(e.pointerId);
+    });
+    grid.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const others = [...grid.querySelectorAll('.widget:not(.hidden-w)')].filter(w => w !== drag);
+      let target = null, after = false, best = Infinity;
+      others.forEach(w => {
+        const r = w.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const d = Math.hypot(e.clientX - cx, e.clientY - cy);
+        if (d < best) { best = d; target = w; after = e.clientY > cy + r.height * 0.15 || (Math.abs(e.clientY - cy) < r.height * 0.3 && e.clientX > cx); }
+      });
+      if (target) {
+        const ref = after ? target.nextSibling : target;
+        if (ref !== drag && ref !== drag.nextSibling) grid.insertBefore(drag, ref);
+      }
+      // desplazar la página si se arrastra cerca de los bordes
+      if (e.clientY < 60) window.scrollBy(0, -12); else if (e.clientY > window.innerHeight - 60) window.scrollBy(0, 12);
+    });
+    const end = () => { if (!drag) return; drag.classList.remove('dragging'); drag = null; saveLayout(currentLayoutFromDom()); };
+    grid.addEventListener('pointerup', end);
+    grid.addEventListener('pointercancel', end);
   }
 
   // ================= Barras de filtros plegables =================

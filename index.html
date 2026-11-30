@@ -126,35 +126,44 @@
           </div>
           <div class="dash-summary"><span class="muted" id="dSummary"></span><button class="btn btn-outline btn-sm" id="dViewList">📋 Ver estas gestiones</button><button class="btn btn-outline btn-sm" id="dExportPdf">⬇ Exportar PDF</button><button class="btn btn-outline btn-sm hidden" id="dClear">✕ Limpiar filtros</button></div>
         </div>
-        <div class="cards" id="taskCards"></div>
-        <div class="grid-2">
-          <div class="panel">
+        <div class="dash-edit-bar">
+          <button type="button" class="btn btn-outline btn-sm" id="dEditLayout">✥ Acomodar tablero</button>
+          <div class="dash-edit-tools hidden" id="dEditTools">
+            <span class="muted">Arrastra cada bloque desde ⠿ para moverlo. ↔ cambia su ancho y 👁 lo oculta.</span>
+            <span id="dHiddenChips"></span>
+            <button type="button" class="btn btn-outline btn-sm" id="dLayoutReset">Restablecer</button>
+            <button type="button" class="btn btn-primary btn-sm" id="dLayoutDone">Listo</button>
+          </div>
+        </div>
+        <div class="dash-grid" id="dashGrid">
+          <div class="widget w-full" data-widget="cards" data-name="Tarjetas">
+            <div class="cards" id="taskCards"></div>
+          </div>
+          <div class="widget panel" data-widget="estado" data-name="Tareas por estado">
             <div class="panel-head"><h3 class="panel-title">Tareas por estado</h3>
               <button type="button" class="icon-toggle" data-chart="estado"></button></div>
             <p class="panel-hint">Toca una parte para filtrar todo el tablero.</p>
             <div class="donut-wrap" id="wrapEstado"><canvas id="donutEstado" class="donut"></canvas><ul class="donut-legend" id="legendEstado"></ul></div>
             <div class="hbars hidden" id="barsEstado"></div>
           </div>
-          <div class="panel">
-            <div class="panel-head"><h3 class="panel-title">Tareas por responsable</h3>
+          <div class="widget panel" data-widget="grupo" data-name="Tareas por responsable / dependencia">
+            <div class="panel-head"><h3 class="panel-title">Tareas por <select class="dim-select" id="dDim" aria-label="Agrupar por"><option value="responsable">responsable</option><option value="dependencia">dependencia</option><option value="prioridad">prioridad</option><option value="medio">medio de recepción</option><option value="fuente">fuente de ingreso</option><option value="colonia">colonia</option></select></h3>
               <button type="button" class="icon-toggle" data-chart="resp"></button></div>
-            <p class="panel-hint">Toca una persona para filtrar todo el tablero.</p>
+            <p class="panel-hint">Toca una parte para filtrar todo el tablero.</p>
             <div class="donut-wrap" id="wrapResp"><canvas id="donutResp" class="donut"></canvas><ul class="donut-legend" id="legendResp"></ul></div>
             <div class="hbars hidden" id="barsResp"></div>
           </div>
-        </div>
-        <div class="panel">
-          <h3 class="panel-title">Tareas por responsable y estado</h3>
-          <div class="bar-legend" id="barLegend"></div>
-          <div class="bars" id="respBars"></div>
-        </div>
-        <div class="grid-2">
-          <div class="panel">
+          <div class="widget panel w-full" data-widget="grupoEstado" data-name="Tareas por grupo y estado">
+            <h3 class="panel-title">Tareas por <select class="dim-select" id="dDim2" aria-label="Agrupar por"><option value="responsable">responsable</option><option value="dependencia">dependencia</option><option value="prioridad">prioridad</option><option value="medio">medio de recepción</option><option value="fuente">fuente de ingreso</option><option value="colonia">colonia</option></select> y estado</h3>
+            <div class="bar-legend" id="barLegend"></div>
+            <div class="bars" id="respBars"></div>
+          </div>
+          <div class="widget panel" data-widget="zonas" data-name="Zonas con más gestiones">
             <h3 class="panel-title">Zonas con más gestiones</h3>
             <p class="panel-hint">Toca un punto rojo para ver el mapa de calor y el reporte de esa colonia.</p>
             <ul class="hot-list" id="hotList"></ul>
           </div>
-          <div class="panel">
+          <div class="widget panel" data-widget="eventos" data-name="Próximos eventos">
             <h3 class="panel-title">Próximos eventos</h3>
             <ul class="agenda-list" id="dashAgenda"></ul>
           </div>
@@ -216,6 +225,7 @@
           </div>
           <div class="legend" id="mapLegend"></div>
           <div class="unplaced hidden" id="unplaced"></div>
+          <div class="map-table" id="mapTable"></div>
         </div>
       </section>
 
@@ -310,6 +320,9 @@
             </div>
             <div class="rb-head"><h4 class="sub-title">¿Qué incluir?</h4></div>
             <div class="chk-grid" id="rbParts"></div>
+            <div class="rb-inline">Mapa de calor por
+              <select class="input" id="rbMapView"><option value="zona">zona de la colonia (código postal)</option><option value="seccion">sección electoral</option></select>
+            </div>
             <div class="rb-head"><h4 class="sub-title">Columnas de la lista de gestiones</h4>
               <span class="spacer"></span>
               <button type="button" class="btn btn-outline btn-sm" id="rbColsAll">Todas</button>
@@ -317,6 +330,12 @@
               <button type="button" class="btn btn-outline btn-sm" id="rbColsNone">Ninguna</button>
             </div>
             <div class="chk-grid" id="rbCols"></div>
+            <div class="rb-head"><h4 class="sub-title">Tablas dinámicas y gráficas a tu medida</h4>
+              <span class="spacer"></span>
+              <button type="button" class="btn btn-outline btn-sm" id="rbAddPivot">＋ Agregar tabla o gráfica</button>
+            </div>
+            <p class="muted" id="rbPivotsHint">Cruza la información como quieras: por ejemplo, dependencias en las filas y estados en las columnas.</p>
+            <div id="rbPivots"></div>
             <div class="actions" style="margin-top:14px">
               <button type="button" class="btn btn-outline btn-sm" id="rbSaveTpl">💾 Guardar como plantilla</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="rbDelTpl">🗑 Eliminar plantilla</button>
@@ -327,6 +346,10 @@
             <button class="btn btn-success" id="rExcel">⬇ Generar Excel</button>
             <button class="btn btn-primary" id="rPdf">⬇ Generar PDF</button>
           </div>
+        </div>
+        <div class="panel hidden" id="rbPreview">
+          <h3 class="panel-title">Vista previa de tus tablas dinámicas</h3>
+          <div id="rbPreviewBody"></div>
         </div>
         <div class="panel">
           <h3 class="panel-title" id="rSummaryTitle">Resumen</h3>

@@ -63,6 +63,8 @@ const PDF = (() => {
     return out;
   }
   function rgb(hex) {
+    const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(String(hex));
+    if (m) return [m[1], m[2], m[3]].map(v => (v / 255).toFixed(3)).join(' ');
     const h = String(hex || '#000').replace('#', '');
     const n = parseInt(h.length === 3 ? h.split('').map(x => x + x).join('') : h, 16);
     return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255].map(v => v.toFixed(3)).join(' ');
@@ -117,6 +119,7 @@ const PDF = (() => {
           });
           doc.y += rowH + 2;
         };
+        doc.ensure(rowH * 2 + 4); // que el encabezado no quede solo al final de la hoja
         drawHead();
         const all = totalRow ? [...rows, totalRow] : rows;
         all.forEach((r, ri) => {
@@ -156,6 +159,22 @@ const PDF = (() => {
         });
         doc.y += 6;
       },
+      // Polígonos (anillos en coordenadas de página desde arriba)
+      poly(rings, { fill = null, stroke = null, lw = 0.4 } = {}) {
+        let d = '';
+        rings.forEach(r => {
+          if (r.length < 3) return;
+          d += `${r[0][0].toFixed(1)} ${(height - r[0][1]).toFixed(1)} m `;
+          for (let i = 1; i < r.length; i++) d += `${r[i][0].toFixed(1)} ${(height - r[i][1]).toFixed(1)} l `;
+          d += 'h ';
+        });
+        if (!d) return;
+        if (fill && stroke) page.ops.push(`${rgb(fill)} rg ${rgb(stroke)} RG ${lw} w ${d}B*`);
+        else if (fill) page.ops.push(`${rgb(fill)} rg ${d}f*`);
+        else if (stroke) page.ops.push(`${rgb(stroke)} RG ${lw} w ${d}S`);
+      },
+      clip(x, y, w, h) { page.ops.push(`q ${x.toFixed(2)} ${(height - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re W n`); },
+      unclip() { page.ops.push('Q'); },
       // Dona: ángulos en pantalla desde arriba y en sentido del reloj
       donut(cx, cy, R, r, slices, { center = '', sub = '' } = {}) {
         const total = slices.reduce((a, x) => a + x.value, 0);
