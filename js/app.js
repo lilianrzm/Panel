@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '17 · 30/11/2026';
+  const APP_VERSION = '18 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -524,10 +524,10 @@
       { key: '', label: 'Total de gestiones', n: Lk.length, sub: plural(Lk.filter(g => !CERRADOS.includes(g.estatus)).length, 'abierta'), c: 'var(--primary)' },
       { key: 'vencidas', label: 'Tareas vencidas', n: Lk.filter(isVencida).length, sub: 'Pasaron su fecha límite', c: 'var(--st-vencida)' },
       { key: 'curso', label: 'En curso', n: Lk.filter(g => g.estatus === 'curso').length, sub: plural(Lk.filter(g => g.estatus === 'curso' && isVencida(g)).length, 'vencida'), c: 'var(--st-curso)' },
-      { key: 'detenido', label: 'Detenido', n: Lk.filter(g => g.estatus === 'detenido').length, sub: plural(Lk.filter(g => g.estatus === 'detenido' && isVencida(g)).length, 'vencida'), c: 'var(--st-detenido)' }
+      { key: 'terminado', label: 'Terminadas', n: Lk.filter(g => g.estatus === 'terminado').length, sub: `${Lk.length ? Math.round(Lk.filter(g => g.estatus === 'terminado').length / Lk.length * 100) : 0}% del total`, c: 'var(--st-terminado)' }
     ];
     const box = $('taskCards');
-    if (!box.children.length) {
+    if (!box.children.length || !box.querySelector('[data-card="terminado"]')) {
       box.innerHTML = cards.map(c => `<div class="card" style="--c:${c.c}" data-card="${c.key}"><div class="card-number" data-v="0">0</div><div class="card-title">${c.label}</div><div class="card-sub"></div></div>`).join('');
     }
     cards.forEach(c => {
