@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '16 · 30/11/2026';
+  const APP_VERSION = '17 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -160,6 +160,21 @@
       setTimeout(() => $('pwBoxInput').focus(), 50);
       const done = v => { closeModal('confirmModal'); yes.onclick = null; $('confirmNo').onclick = null; resolve(v); };
       yes.onclick = () => done($('pwBoxInput').value);
+      $('confirmNo').onclick = () => done(null);
+    });
+  }
+
+  function textBox(text, value = '') {
+    return new Promise(resolve => {
+      $('confirmText').innerHTML = `${esc(text)}<input type="text" class="input" id="txtBoxInput" style="margin-top:12px" maxlength="60">`;
+      $('txtBoxInput').value = value;
+      const yes = $('confirmYes');
+      yes.textContent = 'Guardar';
+      yes.className = 'btn btn-primary';
+      openModal('confirmModal');
+      setTimeout(() => $('txtBoxInput').focus(), 50);
+      const done = v => { closeModal('confirmModal'); yes.onclick = null; $('confirmNo').onclick = null; resolve(v); };
+      yes.onclick = () => done($('txtBoxInput').value.trim());
       $('confirmNo').onclick = () => done(null);
     });
   }
@@ -577,118 +592,11 @@
   }
 
   async function exportDashboardPdf() {
-    const df = dashFilters();
-    const L = applyFilters(data.gestiones, df);
+    const L = applyFilters(data.gestiones, dashFilters());
     if (!L.length) return toast('No hay gestiones con estos filtros.');
-    const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
-    const brand = getPrefs().tema === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
-    const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
-    const doc = PDF.create();
-    const M = doc.M, TW = doc.contentW;
-
-    doc.rect(M, doc.y, TW, 4, { fill: brand });
-    doc.y += 12;
-    doc.text(M, doc.y, name, { size: 18, bold: true, color: brand });
-    doc.text(M + TW, doc.y + 4, `Generado el ${longDate(today()).toLowerCase()}`, { size: 9, color: '#6b7280', align: 'right' });
-    doc.y += 24;
-    doc.text(M, doc.y, 'Tablero de gestiones', { size: 12, bold: true });
-    doc.y += 16;
-    doc.text(M, doc.y, dashFiltersText(), { size: 8.5, color: '#6b7280', maxW: TW });
-    doc.y += 20;
-
-    // Indicadores
-    const abiertas = L.filter(g => !CERRADOS.includes(g.estatus)).length;
-    const kpis = [
-      ['Total de gestiones', L.length, brand, plural(abiertas, 'abierta')],
-      ['Tareas vencidas', L.filter(isVencida).length, '#dc2626', 'Pasaron su fecha límite'],
-      ['En curso', L.filter(g => g.estatus === 'curso').length, EST_HEX.curso, plural(L.filter(g => g.estatus === 'curso' && isVencida(g)).length, 'vencida')],
-      ['Detenido', L.filter(g => g.estatus === 'detenido').length, EST_HEX.detenido, plural(L.filter(g => g.estatus === 'detenido' && isVencida(g)).length, 'vencida')],
-      ['Terminado', L.filter(g => g.estatus === 'terminado').length, EST_HEX.terminado, '']
-    ];
-    const gap = 8, bw = (TW - gap * (kpis.length - 1)) / kpis.length, bh = 54;
-    kpis.forEach(([lbl, val, col, sub], i) => {
-      const x = M + i * (bw + gap);
-      doc.rect(x, doc.y, bw, bh, { fill: '#f5f7fa', stroke: '#d9dee5' });
-      doc.rect(x, doc.y, 3, bh, { fill: col });
-      doc.text(x + 10, doc.y + 8, lbl, { size: 8, color: '#6b7280', maxW: bw - 14 });
-      doc.text(x + 10, doc.y + 20, String(val), { size: 18, bold: true, color: col });
-      if (sub) doc.text(x + 10, doc.y + 41, sub, { size: 7.5, color: '#6b7280', maxW: bw - 14 });
-    });
-    doc.y += bh + 18;
-
-    // Dos círculos: por estado y por responsable
-    const half = (TW - 20) / 2;
-    const estSlices = ESTATUS.map(e => ({ label: e.label, value: L.filter(g => g.estatus === e.id).length, color: EST_HEX[e.id] }));
-    const rg = respGroups(L);
-    const named = rg.filter(r => r.key !== '~');
-    const respSlices = named.slice(0, 8).map(r => ({ label: r.label, value: r.total, color: r.color }));
-    if (named.length > 8) respSlices.push({ label: `Otros (${named.length - 8})`, value: named.slice(8).reduce((a, r) => a + r.total, 0), color: '#cbd5e1' });
-    const sin = rg.find(r => r.key === '~');
-    if (sin) respSlices.push({ label: 'Sin asignar', value: sin.total, color: GRAY });
-    const top = doc.y;
-    [[M, 'Tareas por estado', estSlices], [M + half + 20, 'Tareas por responsable', respSlices]].forEach(([x, title, sl]) => {
-      doc.rect(x, top, half, 170, { stroke: '#d9dee5' });
-      doc.text(x + 12, top + 10, title, { size: 10.5, bold: true });
-      doc.donut(x + 80, top + 100, 56, 34, sl, { center: String(L.length), sub: 'gestiones' });
-      doc.legend(x + 160, top + 40, half - 175, sl.slice(0, 9));
-    });
-    doc.y = top + 186;
-
-    // Barras por responsable (apiladas por estado)
-    doc.ensure(60);
-    doc.text(M, doc.y, 'Tareas por responsable y estado', { size: 10.5, bold: true });
-    let lx = M + 200;
-    ESTATUS.forEach(e => { doc.rect(lx, doc.y + 2, 8, 8, { fill: EST_HEX[e.id] }); lx += 12 + doc.text(lx + 12, doc.y + 1, e.label, { size: 8, color: '#6b7280' }) + 14; });
-    doc.y += 18;
-    const maxT = Math.max(1, ...rg.map(r => r.total));
-    const labelW = 170, trackW = TW - labelW - 70, barH = 13;
-    rg.forEach(r => {
-      doc.ensure(barH + 6);
-      doc.text(M, doc.y + 2, r.label, { size: 8.5, maxW: labelW - 8 });
-      let x = M + labelW;
-      const full = trackW * r.total / maxT;
-      ESTATUS.forEach(e => {
-        const n = r.est[e.id] || 0;
-        if (!n) return;
-        const w = full * n / r.total;
-        doc.rect(x, doc.y, w, barH, { fill: EST_HEX[e.id] });
-        x += w;
-      });
-      doc.text(M + labelW + trackW + 8, doc.y + 2, String(r.total) + (r.vencidas ? `  (${r.vencidas} venc.)` : ''), { size: 8.5, bold: true });
-      doc.y += barH + 6;
-    });
-    doc.y += 10;
-
-    // Zonas con más gestiones
-    const zonas = new Map();
-    L.forEach(g => {
-      if (!g.colonia) return;
-      const k = MapaGeo.normColonia(g.colonia);
-      const z = zonas.get(k) || { label: g.colonia, value: 0 };
-      z.value++;
-      zonas.set(k, z);
-    });
-    const zt = [...zonas.values()].sort((a, b) => b.value - a.value).slice(0, 10);
-    if (zt.length) {
-      doc.ensure(40);
-      doc.text(M, doc.y, 'Zonas con más gestiones', { size: 10.5, bold: true });
-      doc.y += 18;
-      doc.bars(zt.map(z => ({ label: z.label, value: z.value, color: '#dc2626' })), { labelW: 170 });
-    }
-
-    // Próximos eventos
-    const hoy = today();
-    const prox = data.eventos.filter(ev => ev.fecha && ev.fecha >= hoy).sort((a, b) => (a.fecha + (a.hora || '')).localeCompare(b.fecha + (b.hora || ''))).slice(0, 10);
-    if (prox.length) {
-      doc.ensure(60);
-      doc.text(M, doc.y, 'Próximos eventos', { size: 10.5, bold: true });
-      doc.y += 16;
-      doc.table([{ header: 'Fecha', w: 0.12 }, { header: 'Hora', w: 0.07 }, { header: 'Evento', w: 0.35 }, { header: 'Colonia / lugar', w: 0.32 }, { header: 'Gestiones', w: 0.14, align: 'right' }],
-        prox.map(ev => [fmtDate(ev.fecha), ev.hora || '—', ev.titulo || 'Evento', [ev.colonia, ev.lugar].filter(Boolean).join(' · ') || '—', (ev.gestiones || []).length]),
-        { headFill: brand });
-    }
-
-    await deliverFile(doc.blob({ footer: `${name} · Tablero de gestiones · ${fmtDate(today())}` }), `tablero-${today()}.pdf`);
+    const cfg = { title: 'Tablero de gestiones', orient: 'h', chart: 'donut', parts: ['kpis', 'estado', 'responsable', 'respEstado', 'zonas', 'eventos'], cols: [] };
+    const blob = buildReportPdf(L, cfg, { filtersText: dashFiltersText() });
+    await deliverFile(blob, `tablero-${today()}.pdf`);
   }
 
   // Cada gráfica puede verse en círculo o en barras (se recuerda la elección)
@@ -1737,6 +1645,7 @@
   function renderReportes() {
     setupReportFilters();
     setFbarCount('reportes', R_IDS.filter(id => $(id).value).length);
+    if (!document.querySelector('#rbParts input')) renderBuilder(); else updateBuilderSummary();
     const { list, by, rows } = reportData();
     const monto = list.reduce((s, g) => s + (Number(g.monto) || 0), 0);
     $('rSummaryTitle').textContent = `Resumen por ${GROUP_LABEL[by].toLowerCase()}`;
@@ -1750,112 +1659,275 @@
       : '<tr><td colspan="10" class="empty">Sin resultados con estos filtros.</td></tr>';
   }
 
-  async function exportExcel() {
-    const { list, by, rows } = reportData();
-    if (!list.length) return toast('No hay gestiones con estos filtros.');
-    const sheets = [
-      {
-        name: 'Gestiones',
-        columns: [
-          { header: 'Folio', width: 8, type: 'number' }, { header: 'Responsable', width: 22 }, { header: 'Nombre completo', width: 28 },
-          { header: 'CURP', width: 21 }, { header: 'Teléfono', width: 14 }, { header: 'Calle', width: 26 }, { header: 'Número', width: 10 }, { header: 'Código postal', width: 12 }, { header: 'Colonia domicilio', width: 22 }, { header: 'Sección', width: 9 },
-          { header: 'Municipio', width: 15 }, { header: 'Medio de recepción', width: 24 }, { header: 'Fecha de ingreso', width: 15 },
-          { header: 'Tipo de apoyo o petición', width: 24 }, { header: 'Detalle del problema', width: 50 }, { header: 'Monto estimado', width: 15, type: 'money' },
-          { header: 'Prioridad', width: 10 }, { header: 'Dependencia responsable', width: 40 }, { header: 'Área (Gobierno del Estado)', width: 24 }, { header: 'Fuente de ingreso', width: 24 },
-          { header: 'Primer contacto', width: 15 }, { header: 'Estado actual', width: 13 }, { header: 'Vencida', width: 9 }, { header: 'Fecha límite', width: 13 },
-          { header: 'Última actualización', width: 18 }, { header: 'Observaciones', width: 50 }
-        ],
-        rows: list.map(g => [g.id, g.responsable, g.solicitante, g.curp, g.telefono, g.calle, g.numero, g.cp, g.colonia, g.seccion, g.municipio, g.medio, fmtDate(g.fechaIngreso),
-          g.tipo, g.descripcion, Number(g.monto) || 0, PRIORIDAD_LABEL[g.prioridad] || '', g.dependencia, g.area, g.fuente,
-          g.primerContacto ? fmtDate(g.primerContacto) : '', ESTATUS_LABEL[g.estatus] || g.estatus, isVencida(g) ? 'Sí' : 'No',
-          g.fechaLimite ? fmtDate(g.fechaLimite) : '', fmtDate(g.fechaActualizacion), g.observaciones])
-      },
-      {
-        name: 'Resumen por ' + GROUP_LABEL[by].toLowerCase(),
-        columns: [{ header: GROUP_LABEL[by], width: 36 }, { header: 'Total', width: 9, type: 'number' },
-          ...ESTATUS.map(e => ({ header: e.label, width: 12, type: 'number' })), { header: 'Vencidas', width: 10, type: 'number' }, { header: 'Monto estimado', width: 16, type: 'money' }],
-        rows: rows.map(r => [r.label, r.total, ...ESTATUS.map(e => r.est[e.id]), r.vencidas, r.monto])
-      }
-    ];
-    await deliverFile(XLSX.build(sheets), `reporte-gestiones-${today()}.xlsx`);
+  // ================= Armador de reportes =================
+  const REPORT_PARTS = [
+    { id: 'kpis', label: 'Indicadores (total, vencidas, en curso…)', def: true },
+    { id: 'estado', label: 'Gráfica por estado', def: true },
+    { id: 'responsable', label: 'Gráfica por responsable', def: true },
+    { id: 'dependencia', label: 'Gráfica por dependencia' },
+    { id: 'respEstado', label: 'Barras por responsable y estado' },
+    { id: 'zonas', label: 'Colonias con más gestiones' },
+    { id: 'resumen', label: 'Tabla resumen (según “Agrupar por”)', def: true },
+    { id: 'detalle', label: 'Lista de gestiones', def: true },
+    { id: 'eventos', label: 'Próximos eventos' }
+  ];
+  const REPORT_COLS = [
+    { id: 'folio', label: 'Folio', w: 5, x: 8, get: g => g.id, basic: true },
+    { id: 'solicitante', label: 'Nombre completo', w: 14, x: 28, get: g => g.solicitante, basic: true },
+    { id: 'curp', label: 'CURP', w: 12, x: 21, get: g => g.curp },
+    { id: 'telefono', label: 'Teléfono', w: 9, x: 14, get: g => g.telefono },
+    { id: 'direccion', label: 'Calle y número', w: 14, x: 28, get: g => [g.calle, g.numero].filter(Boolean).join(' ') },
+    { id: 'colonia', label: 'Colonia', w: 12, x: 22, get: g => g.colonia, basic: true },
+    { id: 'cp', label: 'Código postal', w: 6, x: 12, get: g => g.cp },
+    { id: 'seccion', label: 'Sección', w: 6, x: 9, get: g => g.seccion },
+    { id: 'municipio', label: 'Municipio', w: 9, x: 15, get: g => g.municipio },
+    { id: 'responsable', label: 'Responsable', w: 12, x: 22, get: g => g.responsable, basic: true },
+    { id: 'dependencia', label: 'Dependencia', w: 18, x: 40, get: g => g.dependencia ? g.dependencia + (g.area ? ' · ' + g.area : '') : '', basic: true },
+    { id: 'tipo', label: 'Tipo de apoyo', w: 12, x: 24, get: g => g.tipo },
+    { id: 'prioridad', label: 'Prioridad', w: 7, x: 10, get: g => PRIORIDAD_LABEL[g.prioridad] || '' },
+    { id: 'medio', label: 'Medio de recepción', w: 12, x: 24, get: g => g.medio },
+    { id: 'fuente', label: 'Fuente de ingreso', w: 11, x: 22, get: g => g.fuente },
+    { id: 'estado', label: 'Estado', w: 12, x: 13, get: g => (ESTATUS_LABEL[g.estatus] || '') + (isVencida(g) ? ' · Vencida' : ''), basic: true },
+    { id: 'ingreso', label: 'Fecha de ingreso', w: 7, x: 15, get: g => fmtDate(g.fechaIngreso), basic: true },
+    { id: 'primer', label: 'Primer contacto', w: 7, x: 15, get: g => g.primerContacto ? fmtDate(g.primerContacto) : '' },
+    { id: 'limite', label: 'Fecha límite', w: 7, x: 13, get: g => g.fechaLimite ? fmtDate(g.fechaLimite) : '', basic: true },
+    { id: 'actualizacion', label: 'Última actualización', w: 7, x: 18, get: g => fmtDate(g.fechaActualizacion) },
+    { id: 'monto', label: 'Monto estimado', w: 8, x: 15, get: g => Number(g.monto) || 0, money: true, basic: true },
+    { id: 'descripcion', label: 'Detalle del problema', w: 22, x: 50, get: g => g.descripcion, wrap: true },
+    { id: 'observaciones', label: 'Observaciones', w: 18, x: 50, get: g => g.observaciones, wrap: true }
+  ];
+  const DEFAULT_RCFG = () => ({
+    title: 'Reporte de gestiones', orient: 'h', chart: 'donut',
+    parts: REPORT_PARTS.filter(p => p.def).map(p => p.id),
+    cols: REPORT_COLS.filter(c => c.basic).map(c => c.id)
+  });
+  function reportCfg() { return Object.assign(DEFAULT_RCFG(), data.config.reportCfg || {}); }
+  function readBuilder() {
+    return {
+      title: $('rbTitle').value.trim() || 'Reporte de gestiones',
+      orient: $('rbOrient').value, chart: $('rbChart').value,
+      parts: [...document.querySelectorAll('#rbParts input:checked')].map(i => i.value),
+      cols: [...document.querySelectorAll('#rbCols input:checked')].map(i => i.value)
+    };
+  }
+  function renderBuilder() {
+    const cfg = reportCfg();
+    $('rbTitle').value = cfg.title;
+    $('rbOrient').value = cfg.orient;
+    $('rbChart').value = cfg.chart;
+    $('rbParts').innerHTML = REPORT_PARTS.map(p => `<label class="chk"><input type="checkbox" value="${p.id}"${cfg.parts.includes(p.id) ? ' checked' : ''}>${esc(p.label)}</label>`).join('');
+    $('rbCols').innerHTML = REPORT_COLS.map(c => `<label class="chk"><input type="checkbox" value="${c.id}"${cfg.cols.includes(c.id) ? ' checked' : ''}>${esc(c.label)}</label>`).join('');
+    const tpls = data.config.plantillas || [];
+    $('rbTpl').innerHTML = `<option value="">— Sin plantilla —</option>` + tpls.map((t, i) => `<option value="${i}"${data.config.reportTpl === i ? ' selected' : ''}>${esc(t.nombre)}</option>`).join('');
+    $('rbDelTpl').classList.toggle('hidden', $('rbTpl').value === '');
+    updateBuilderSummary();
+  }
+  function updateBuilderSummary() {
+    const c = readBuilder();
+    const n = applyFilters(data.gestiones, reportFilters()).length;
+    $('rbSummary').textContent = `${plural(n, 'gestión').replace('gestións', 'gestiones')} con los filtros · ${c.parts.length} ${c.parts.length === 1 ? 'parte' : 'partes'} · ${c.cols.length} columnas`;
+  }
+  async function saveBuilder() {
+    data.config.reportCfg = readBuilder();
+    updateBuilderSummary();
+    await persist();
   }
 
-  // PDF real (archivo), sin pasar por la impresión
+  const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
+
+  // Arma el PDF con las partes elegidas
+  function buildReportPdf(list, cfg, { filtersText = '', groupBy = null, groupRows = null } = {}) {
+    const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
+    const brand = getPrefs().tema === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
+    const vertical = cfg.orient === 'v';
+    const doc = PDF.create(vertical ? { width: 612, height: 792 } : {});
+    const M = doc.M, TW = doc.contentW;
+    const has = id => cfg.parts.includes(id);
+    const sub = t => { doc.ensure(50); doc.text(M, doc.y, t, { size: 11, bold: true }); doc.y += 17; };
+
+    doc.rect(M, doc.y, TW, 4, { fill: brand });
+    doc.y += 12;
+    doc.text(M, doc.y, name, { size: 18, bold: true, color: brand, maxW: TW * 0.55 });
+    doc.text(M + TW, doc.y + 4, `Generado el ${longDate(today()).toLowerCase()}`, { size: 9, color: '#6b7280', align: 'right' });
+    doc.y += 24;
+    doc.text(M, doc.y, cfg.title, { size: 12.5, bold: true, maxW: TW });
+    doc.y += 16;
+    doc.text(M, doc.y, filtersText, { size: 8.5, color: '#6b7280', maxW: TW });
+    doc.y += 20;
+
+    if (has('kpis')) {
+      const abiertas = list.filter(g => !CERRADOS.includes(g.estatus)).length;
+      const kpis = [
+        ['Total de gestiones', String(list.length), brand, plural(abiertas, 'abierta')],
+        ['Vencidas', String(list.filter(isVencida).length), '#dc2626', 'Pasaron su fecha límite'],
+        ['En curso', String(list.filter(g => g.estatus === 'curso').length), EST_HEX.curso, ''],
+        ['Detenido', String(list.filter(g => g.estatus === 'detenido').length), EST_HEX.detenido, ''],
+        ['Terminado', String(list.filter(g => g.estatus === 'terminado').length), EST_HEX.terminado, ''],
+        ['Monto estimado', money(list.reduce((s2, g) => s2 + (Number(g.monto) || 0), 0)), '#1f2933', '']
+      ];
+      const perRow = vertical ? 3 : 6;
+      const gap = 8, bw = (TW - gap * (perRow - 1)) / perRow, bh = 50;
+      kpis.forEach(([lbl, val, col, sb], i) => {
+        if (i && i % perRow === 0) doc.y += bh + gap;
+        const x = M + (i % perRow) * (bw + gap);
+        doc.rect(x, doc.y, bw, bh, { fill: '#f5f7fa', stroke: '#d9dee5' });
+        doc.rect(x, doc.y, 3, bh, { fill: col });
+        doc.text(x + 10, doc.y + 8, lbl, { size: 8, color: '#6b7280', maxW: bw - 14 });
+        doc.text(x + 10, doc.y + 20, val, { size: i === 5 ? 12 : 17, bold: true, color: col, maxW: bw - 14 });
+        if (sb) doc.text(x + 10, doc.y + 39, sb, { size: 7.5, color: '#6b7280', maxW: bw - 14 });
+      });
+      doc.y += bh + 18;
+    }
+
+    // Gráficas (estado, responsable, dependencia)
+    const charts = [];
+    if (has('estado')) charts.push(['Gestiones por estado', ESTATUS.map(e => ({ label: e.label, value: list.filter(g => g.estatus === e.id).length, color: EST_HEX[e.id] }))]);
+    if (has('responsable')) {
+      const rg = respGroups(list), named = rg.filter(r => r.key !== '~'), sin = rg.find(r => r.key === '~');
+      const sl = named.slice(0, 8).map(r => ({ label: r.label, value: r.total, color: r.color }));
+      if (named.length > 8) sl.push({ label: `Otros (${named.length - 8})`, value: named.slice(8).reduce((a2, r) => a2 + r.total, 0), color: '#cbd5e1' });
+      if (sin) sl.push({ label: 'Sin asignar', value: sin.total, color: GRAY });
+      charts.push(['Gestiones por responsable', sl]);
+    }
+    if (has('dependencia')) {
+      const m = {};
+      list.forEach(g => { const k = g.dependencia || 'Sin especificar'; m[k] = (m[k] || 0) + 1; });
+      const arr = Object.entries(m).sort((a2, b2) => b2[1] - a2[1]);
+      const sl = arr.slice(0, 8).map(([k, v], i) => ({ label: k, value: v, color: k === 'Sin especificar' ? GRAY : PALETTE[i % PALETTE.length] }));
+      if (arr.length > 8) sl.push({ label: `Otras (${arr.length - 8})`, value: arr.slice(8).reduce((a2, x) => a2 + x[1], 0), color: '#cbd5e1' });
+      charts.push(['Gestiones por dependencia', sl]);
+    }
+    if (charts.length) {
+      if (cfg.chart === 'bars') {
+        charts.forEach(([t, sl]) => {
+          sub(t);
+          const tot = sl.reduce((a2, x) => a2 + x.value, 0);
+          doc.bars(sl.map(x => ({ label: x.label, value: x.value, color: x.color, suffix: `  (${tot ? Math.round(x.value / tot * 100) : 0}%)` })), { labelW: vertical ? 150 : 210 });
+        });
+      } else {
+        const twoUp = !vertical;
+        const bw = twoUp ? (TW - 20) / 2 : TW, bh = 175;
+        charts.forEach(([t, sl], i) => {
+          const col = twoUp ? i % 2 : 0;
+          if (col === 0) doc.ensure(bh + 12);
+          const x = M + col * (bw + 20), y = doc.y;
+          doc.rect(x, y, bw, bh, { stroke: '#d9dee5' });
+          doc.text(x + 12, y + 10, t, { size: 10.5, bold: true });
+          doc.donut(x + 82, y + 102, 56, 34, sl, { center: String(list.length), sub: 'gestiones' });
+          doc.legend(x + 160, y + 38, bw - 175, sl.slice(0, 9));
+          if (!twoUp || col === 1 || i === charts.length - 1) doc.y = y + bh + 14;
+        });
+      }
+    }
+
+    if (has('respEstado')) {
+      const rg = respGroups(list);
+      doc.ensure(60);
+      doc.text(M, doc.y, 'Responsable y estado', { size: 11, bold: true });
+      let lx = M + 160;
+      ESTATUS.forEach(e => { doc.rect(lx, doc.y + 2, 8, 8, { fill: EST_HEX[e.id] }); lx += 12 + doc.text(lx + 12, doc.y + 1, e.label, { size: 8, color: '#6b7280' }) + 12; });
+      doc.y += 18;
+      const maxT = Math.max(1, ...rg.map(r => r.total));
+      const labelW = vertical ? 130 : 170, trackW = TW - labelW - 75, barH = 13;
+      rg.forEach(r => {
+        doc.ensure(barH + 6);
+        doc.text(M, doc.y + 2, r.label, { size: 8.5, maxW: labelW - 8 });
+        let x = M + labelW;
+        const full = trackW * r.total / maxT;
+        ESTATUS.forEach(e => { const n = r.est[e.id] || 0; if (!n) return; const w = full * n / r.total; doc.rect(x, doc.y, w, barH, { fill: EST_HEX[e.id] }); x += w; });
+        doc.text(M + labelW + trackW + 8, doc.y + 2, String(r.total) + (r.vencidas ? `  (${r.vencidas} venc.)` : ''), { size: 8.5, bold: true });
+        doc.y += barH + 6;
+      });
+      doc.y += 10;
+    }
+
+    if (has('zonas')) {
+      const z = new Map();
+      list.forEach(g => { if (!g.colonia) return; const k = MapaGeo.normColonia(g.colonia); const it = z.get(k) || { label: g.colonia, value: 0 }; it.value++; z.set(k, it); });
+      const zt = [...z.values()].sort((a2, b2) => b2.value - a2.value).slice(0, 12);
+      if (zt.length) { sub('Colonias con más gestiones'); doc.bars(zt.map(x => ({ label: x.label, value: x.value, color: '#dc2626' })), { labelW: vertical ? 150 : 190 }); }
+    }
+
+    if (has('resumen') && groupBy && groupRows && groupRows.length) {
+      sub(`Resumen por ${GROUP_LABEL[groupBy].toLowerCase()}`);
+      const cols = [{ header: GROUP_LABEL[groupBy], w: vertical ? 0.26 : 0.30 }, { header: 'Total', w: 0.07, align: 'right' }, { header: '%', w: 0.06, align: 'right' },
+        ...ESTATUS.map(e => ({ header: e.label, w: vertical ? 0.085 : 0.08, align: 'right' })), { header: 'Vencidas', w: vertical ? 0.08 : 0.07, align: 'right' }, { header: 'Monto', w: vertical ? 0.105 : 0.10, align: 'right' }];
+      const venc = list.filter(isVencida).length, montoT = list.reduce((s2, g) => s2 + (Number(g.monto) || 0), 0);
+      doc.table(cols, groupRows.map(r => [r.label, r.total, `${Math.round(r.total / list.length * 100)}%`, ...ESTATUS.map(e => r.est[e.id] || 0), r.vencidas, money(r.monto)]),
+        { headFill: brand, size: vertical ? 7.5 : 8, totalRow: ['Total', list.length, '100%', ...ESTATUS.map(e => list.filter(g => g.estatus === e.id).length), venc, money(montoT)] });
+    }
+
+    if (has('detalle') && cfg.cols.length) {
+      sub(`Lista de gestiones (${list.length})`);
+      const sel = REPORT_COLS.filter(c => cfg.cols.includes(c.id));
+      // Ancho mínimo (en puntos) para que fechas, folio, estado y montos no se corten
+      const MIN = { folio: 30, ingreso: 50, primer: 50, limite: 50, actualizacion: 50, estado: 74, prioridad: 40, cp: 36, seccion: 38, monto: 58, telefono: 56, curp: 92 };
+      const totalW = sel.reduce((a2, c) => a2 + c.w, 0);
+      let ws = sel.map(c => c.w / totalW * TW);
+      for (let k = 0; k < 3; k++) {
+        const fixed = sel.map((c, i) => MIN[c.id] && ws[i] < MIN[c.id]);
+        if (!fixed.some(Boolean)) break;
+        const need = sel.reduce((a2, c, i) => a2 + (fixed[i] ? MIN[c.id] - ws[i] : 0), 0);
+        const flex = sel.reduce((a2, c, i) => a2 + (fixed[i] || MIN[c.id] ? 0 : ws[i]), 0) || 1;
+        ws = ws.map((w, i) => fixed[i] ? MIN[sel[i].id] : (MIN[sel[i].id] ? w : w - need * w / flex));
+      }
+      const cols = sel.map((c, i) => ({
+        header: ({ solicitante: 'Nombre', ingreso: 'Ingreso', primer: '1er contacto', limite: 'Límite', actualizacion: 'Actualiz.', monto: 'Monto', medio: 'Medio', fuente: 'Fuente', direccion: 'Calle y núm.', descripcion: 'Detalle del problema' })[c.id] || c.label,
+        w: ws[i] / TW, wrap: (!MIN[c.id] || c.id === 'estado') && !c.money, maxLines: c.wrap ? 4 : 2, align: c.money ? 'right' : 'left', bold: c.id === 'estado',
+        color: c.id === 'estado' ? (r => r._venc ? '#dc2626' : (EST_HEX[r._est] || '#1f2933')) : null
+      }));
+      const rowsD = list.map(g => {
+        const r = sel.map(c => { const v = c.get(g); return c.money ? (v ? money(v) : '—') : (c.id === 'folio' ? '#' + v : (v === '' || v === null || v === undefined ? '—' : v)); });
+        r._venc = isVencida(g); r._est = g.estatus;
+        return r;
+      });
+      const size = sel.length > 12 ? 6.5 : sel.length > 9 ? 7 : 8;
+      doc.table(cols, rowsD, { headFill: brand, size, rowH: size + 7 });
+    }
+
+    if (has('eventos')) {
+      const hoy = today();
+      const prox = data.eventos.filter(ev => ev.fecha && ev.fecha >= hoy).sort((a2, b2) => (a2.fecha + (a2.hora || '')).localeCompare(b2.fecha + (b2.hora || ''))).slice(0, 15);
+      if (prox.length) {
+        sub('Próximos eventos');
+        doc.table([{ header: 'Fecha', w: 0.13 }, { header: 'Hora', w: 0.08 }, { header: 'Evento', w: 0.34 }, { header: 'Colonia / lugar', w: 0.31 }, { header: 'Gestiones', w: 0.14, align: 'right' }],
+          prox.map(ev => [fmtDate(ev.fecha), ev.hora || '—', ev.titulo || 'Evento', [ev.colonia, ev.lugar].filter(Boolean).join(' · ') || '—', (ev.gestiones || []).length]), { headFill: brand });
+      }
+    }
+    return doc.blob({ footer: `${name} · ${cfg.title} · ${fmtDate(today())}` });
+  }
+
   async function exportPdf() {
     const { list, by, rows } = reportData();
     if (!list.length) return toast('No hay gestiones con estos filtros.');
-    const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
-    const theme = getPrefs().tema;
-    const brand = theme === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
-    const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
-    const monto = list.reduce((s, g) => s + (Number(g.monto) || 0), 0);
-    const venc = list.filter(isVencida).length;
-    const doc = PDF.create();
-    const M = doc.M, TW = doc.contentW;
+    const cfg = readBuilder();
+    if (!cfg.parts.length) return toast('Elige al menos una parte para incluir en el reporte.');
+    await saveBuilder();
+    const blob = buildReportPdf(list, cfg, { filtersText: filtersDescription(), groupBy: by, groupRows: rows });
+    const fname = (cfg.title || 'reporte').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'reporte';
+    await deliverFile(blob, `${fname}-${today()}.pdf`);
+  }
 
-    // Encabezado
-    doc.rect(M, doc.y, TW, 4, { fill: brand });
-    doc.y += 12;
-    doc.text(M, doc.y, name, { size: 18, bold: true, color: brand });
-    doc.text(M + TW, doc.y + 4, `Generado el ${longDate(today()).toLowerCase()}`, { size: 9, color: '#6b7280', align: 'right' });
-    doc.y += 24;
-    doc.text(M, doc.y, 'Reporte de gestiones', { size: 12, bold: true });
-    doc.y += 16;
-    doc.text(M, doc.y, filtersDescription(), { size: 8.5, color: '#6b7280', maxW: TW });
-    doc.y += 20;
-
-    // Indicadores
-    const kpis = [
-      ['Gestiones', String(list.length), brand],
-      ['Vencidas', String(venc), '#dc2626'],
-      ['En curso', String(list.filter(g => g.estatus === 'curso').length), EST_HEX.curso],
-      ['Detenido', String(list.filter(g => g.estatus === 'detenido').length), EST_HEX.detenido],
-      ['Terminado', String(list.filter(g => g.estatus === 'terminado').length), EST_HEX.terminado],
-      ['Monto estimado', money(monto), '#1f2933']
-    ];
-    const gap = 8, bw = (TW - gap * (kpis.length - 1)) / kpis.length, bh = 46;
-    kpis.forEach(([lbl, val, col], i) => {
-      const x = M + i * (bw + gap);
-      doc.rect(x, doc.y, bw, bh, { fill: '#f5f7fa', stroke: '#d9dee5' });
-      doc.rect(x, doc.y, 3, bh, { fill: col });
-      doc.text(x + 10, doc.y + 8, lbl, { size: 8, color: '#6b7280', maxW: bw - 14 });
-      doc.text(x + 10, doc.y + 22, val, { size: i === 5 ? 12 : 16, bold: true, color: col, maxW: bw - 14 });
+  async function exportExcel() {
+    const { list, by, rows } = reportData();
+    if (!list.length) return toast('No hay gestiones con estos filtros.');
+    const cfg = readBuilder();
+    await saveBuilder();
+    const sel = REPORT_COLS.filter(c => cfg.cols.includes(c.id));
+    const sheets = [];
+    if (sel.length) sheets.push({
+      name: 'Gestiones',
+      columns: sel.map(c => ({ header: c.label, width: c.x, type: c.money ? 'money' : (c.id === 'folio' ? 'number' : 'text') })),
+      rows: list.map(g => sel.map(c => { const v = c.get(g); return c.money ? (Number(v) || 0) : v; }))
     });
-    doc.y += bh + 18;
-
-    // Resumen (gráfica + tabla)
-    const grpName = GROUP_LABEL[by].toLowerCase();
-    doc.text(M, doc.y, `Resumen por ${grpName}`, { size: 11, bold: true });
-    doc.y += 16;
-    doc.bars(rows.slice(0, 12).map(r => ({ label: r.label, value: r.total, suffix: `  (${Math.round(r.total / list.length * 100)}%)`, color: brand })));
-    const sumCols = [{ header: GROUP_LABEL[by], w: 0.30 }, { header: 'Total', w: 0.07, align: 'right' }, { header: '%', w: 0.06, align: 'right' },
-      ...ESTATUS.map(e => ({ header: e.label, w: 0.08, align: 'right' })), { header: 'Vencidas', w: 0.07, align: 'right' }, { header: 'Monto', w: 0.10, align: 'right' }];
-    const sumRows = rows.map(r => [r.label, r.total, `${Math.round(r.total / list.length * 100)}%`, ...ESTATUS.map(e => r.est[e.id] || 0), r.vencidas, money(r.monto)]);
-    const tot = ['Total', list.length, '100%', ...ESTATUS.map(e => list.filter(g => g.estatus === e.id).length), venc, money(monto)];
-    doc.ensure(60);
-    doc.table(sumCols, sumRows, { headFill: brand, totalRow: tot });
-
-    // Detalle
-    doc.ensure(60);
-    doc.text(M, doc.y, `Detalle (${list.length} ${list.length === 1 ? 'gestión' : 'gestiones'})`, { size: 11, bold: true });
-    doc.y += 16;
-    const detCols = [
-      { header: 'Folio', w: 0.05 }, { header: 'Solicitante', w: 0.14 }, { header: 'Responsable', w: 0.12 },
-      { header: 'Dependencia', w: 0.19 }, { header: 'Colonia', w: 0.12 },
-      { header: 'Estado', w: 0.14, color: r => r[9] ? '#dc2626' : (EST_HEX[r[10]] || '#1f2933'), bold: true },
-      { header: 'Ingreso', w: 0.07 }, { header: 'Límite', w: 0.07 }, { header: 'Monto', w: 0.10, align: 'right' }
-    ];
-    const detRows = list.map(g => [
-      '#' + g.id, dash(g.solicitante), dash(g.responsable),
-      g.dependencia ? g.dependencia + (g.area ? ' · ' + g.area : '') : '—',
-      dash(g.colonia), (ESTATUS_LABEL[g.estatus] || '') + (isVencida(g) ? ' · Vencida' : ''),
-      fmtDate(g.fechaIngreso), fmtDate(g.fechaLimite), g.monto ? money(g.monto) : '—',
-      isVencida(g), g.estatus
-    ]);
-    doc.table(detCols, detRows, { headFill: brand });
-
-    const blob = doc.blob({ footer: `${name} · Reporte de gestiones · ${fmtDate(today())}` });
-    await deliverFile(blob, `reporte-gestiones-${today()}.pdf`);
+    if (cfg.parts.includes('resumen') || !sel.length) sheets.push({
+      name: 'Resumen por ' + GROUP_LABEL[by].toLowerCase(),
+      columns: [{ header: GROUP_LABEL[by], width: 36 }, { header: 'Total', width: 9, type: 'number' },
+        ...ESTATUS.map(e => ({ header: e.label, width: 12, type: 'number' })), { header: 'Vencidas', width: 10, type: 'number' }, { header: 'Monto estimado', width: 16, type: 'money' }],
+      rows: rows.map(r => [r.label, r.total, ...ESTATUS.map(e => r.est[e.id] || 0), r.vencidas, r.monto])
+    });
+    const fname = (cfg.title || 'reporte').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'reporte';
+    await deliverFile(XLSX.build(sheets), `${fname}-${today()}.xlsx`);
   }
 
   // ================= Configuración =================
@@ -2199,6 +2271,42 @@
     [...R_IDS, 'rGroup'].forEach(id => $(id).addEventListener('change', renderReportes));
     $('rClear').addEventListener('click', () => { R_IDS.forEach(id => { $(id).value = ''; }); renderReportes(); });
     $('rExcel').addEventListener('click', exportExcel);
+    ['rbParts', 'rbCols'].forEach(id => $(id).addEventListener('change', saveBuilder));
+    ['rbTitle', 'rbOrient', 'rbChart'].forEach(id => $(id).addEventListener('change', saveBuilder));
+    const setCols = ids => { document.querySelectorAll('#rbCols input').forEach(i => { i.checked = ids.includes(i.value); }); saveBuilder(); };
+    $('rbColsAll').addEventListener('click', () => setCols(REPORT_COLS.map(c => c.id)));
+    $('rbColsBasic').addEventListener('click', () => setCols(REPORT_COLS.filter(c => c.basic).map(c => c.id)));
+    $('rbColsNone').addEventListener('click', () => setCols([]));
+    $('rbTpl').addEventListener('change', async () => {
+      const v = $('rbTpl').value;
+      data.config.reportTpl = v === '' ? null : Number(v);
+      if (v !== '') data.config.reportCfg = JSON.parse(JSON.stringify(data.config.plantillas[Number(v)].cfg));
+      await persist();
+      renderBuilder();
+    });
+    $('rbSaveTpl').addEventListener('click', async () => {
+      const cur = $('rbTpl').value;
+      const nombre = await textBox('Nombre de la plantilla:', cur !== '' ? data.config.plantillas[Number(cur)].nombre : $('rbTitle').value);
+      if (!nombre) return;
+      data.config.plantillas = data.config.plantillas || [];
+      const i = data.config.plantillas.findIndex(t => norm(t.nombre) === norm(nombre));
+      const tpl = { nombre: nombre.trim(), cfg: readBuilder() };
+      if (i >= 0) data.config.plantillas[i] = tpl; else data.config.plantillas.push(tpl);
+      data.config.reportTpl = i >= 0 ? i : data.config.plantillas.length - 1;
+      await persist();
+      renderBuilder();
+      toast(`Plantilla “${tpl.nombre}” guardada.`);
+    });
+    $('rbDelTpl').addEventListener('click', async () => {
+      const v = $('rbTpl').value;
+      if (v === '') return;
+      const t = data.config.plantillas[Number(v)];
+      if (!(await confirmBox(`¿Eliminar la plantilla “${t.nombre}”?`, 'Eliminar', true))) return;
+      data.config.plantillas.splice(Number(v), 1);
+      data.config.reportTpl = null;
+      await persist();
+      renderBuilder();
+    });
     $('rPdf').addEventListener('click', exportPdf);
 
     // Configuración

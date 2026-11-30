@@ -30,6 +30,23 @@ const PDF = (() => {
     while (s.length && textWidth(s + '…', size, bold) > max) s = s.slice(0, -1);
     return s + '…';
   }
+  // Parte un texto en líneas que caben en el ancho (máximo maxLines)
+  function wrap(s, max, size, maxLines) {
+    const words = String(s === null || s === undefined ? '' : s).replace(/\s+/g, ' ').trim().split(' ');
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const t = cur ? cur + ' ' + w : w;
+      if (textWidth(t, size) <= max || !cur) cur = t;
+      else { lines.push(cur); cur = w; }
+      if (lines.length === maxLines) break;
+    }
+    if (lines.length < maxLines && cur) lines.push(cur);
+    const used = lines.join(' ').length;
+    const full = words.join(' ');
+    if (used < full.length && lines.length) lines[lines.length - 1] = fit(lines[lines.length - 1] + ' …', max, size).replace(/ …$/, '…');
+    return lines.length ? lines : [''];
+  }
   // Texto → cadena PDF (WinAnsi, con escapes)
   function enc(s) {
     let out = '';
@@ -90,6 +107,7 @@ const PDF = (() => {
         const xs = [];
         let acc = X;
         cols.forEach(c => { xs.push(acc); acc += c.w * TW; });
+        const lineH = size + 2.5;
         const drawHead = () => {
           doc.rect(X, doc.y, TW, rowH + 2, { fill: headFill });
           cols.forEach((c, i) => {
@@ -102,18 +120,24 @@ const PDF = (() => {
         drawHead();
         const all = totalRow ? [...rows, totalRow] : rows;
         all.forEach((r, ri) => {
-          doc.ensure(rowH, drawHead);
           const isTotal = totalRow && ri === all.length - 1;
-          if (isTotal) doc.rect(X, doc.y, TW, rowH, { fill: '#e6ecf4' });
-          else if (ri % 2 === 1) doc.rect(X, doc.y, TW, rowH, { fill: zebra });
+          // Columnas largas (wrap) usan varias líneas
+          const cells = cols.map((c, i) => c.wrap ? wrap(r[i], c.w * TW - 8, size, c.maxLines || 4) : [r[i]]);
+          const lines = Math.max(1, ...cells.map(x => x.length));
+          const h = lines > 1 ? lines * lineH + (rowH - lineH) : rowH;
+          doc.ensure(h, drawHead);
+          if (isTotal) doc.rect(X, doc.y, TW, h, { fill: '#e6ecf4' });
+          else if (ri % 2 === 1) doc.rect(X, doc.y, TW, h, { fill: zebra });
           cols.forEach((c, i) => {
             const cw = c.w * TW;
             const tx = c.align === 'right' ? xs[i] + cw - 4 : xs[i] + 4;
             const color = c.color ? c.color(r, ri) : '#1f2933';
-            doc.text(tx, doc.y + (rowH - size) / 2, r[i], { size, bold: isTotal || !!c.bold, color, align: c.align || 'left', maxW: cw - 8 });
+            cells[i].forEach((ln, li) => {
+              doc.text(tx, doc.y + (rowH - size) / 2 + li * lineH, ln, { size, bold: isTotal || !!c.bold, color, align: c.align || 'left', maxW: cw - 8 });
+            });
           });
-          doc.line(X, doc.y + rowH, X + TW, doc.y + rowH);
-          doc.y += rowH;
+          doc.line(X, doc.y + h, X + TW, doc.y + h);
+          doc.y += h;
         });
         doc.y += 10;
       },
