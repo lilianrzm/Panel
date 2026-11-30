@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '14 · 18/11/2026';
+  const APP_VERSION = '15 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -1654,21 +1654,82 @@
     await deliverFile(XLSX.build(sheets), `reporte-gestiones-${today()}.xlsx`);
   }
 
-  function exportPdf() {
+  // PDF real (archivo), sin pasar por la impresión
+  async function exportPdf() {
     const { list, by, rows } = reportData();
     if (!list.length) return toast('No hay gestiones con estos filtros.');
     const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
+    const theme = getPrefs().tema;
+    const brand = theme === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
+    const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
     const monto = list.reduce((s, g) => s + (Number(g.monto) || 0), 0);
-    $('printArea').innerHTML = `
-      <h1>${esc(name)} · Reporte de gestiones</h1>
-      <div class="p-meta">Generado el ${esc(longDate(today()))} · ${esc(filtersDescription())}<br>${list.length} gestiones · ${list.filter(isVencida).length} vencidas · Monto estimado total ${money(monto)}</div>
-      <h2>Resumen por ${esc(GROUP_LABEL[by].toLowerCase())}</h2>
-      <table>${summaryTableHtml(rows, by, list.length)}</table>
-      <h2>Detalle</h2>
-      <table><thead><tr><th>Folio</th><th>Solicitante</th><th>Responsable</th><th>Dependencia</th><th>Prioridad</th><th>Colonia</th><th>Estado</th><th>Ingreso</th><th>Límite</th><th class="num">Monto</th></tr></thead>
-      <tbody>${list.map(g => `<tr><td>#${g.id}</td><td>${esc(dash(g.solicitante))}</td><td>${esc(dash(g.responsable))}</td><td>${esc(dash(g.dependencia))}${g.area ? ' · ' + esc(g.area) : ''}</td><td>${esc(PRIORIDAD_LABEL[g.prioridad] || '—')}</td><td>${esc(dash(g.colonia))}</td><td>${esc(ESTATUS_LABEL[g.estatus] || '')}${isVencida(g) ? ' (vencida)' : ''}</td><td>${fmtDate(g.fechaIngreso)}</td><td>${fmtDate(g.fechaLimite)}</td><td class="num">${g.monto ? money(g.monto) : '—'}</td></tr>`).join('')}</tbody></table>`;
-    toast('En la vista de impresión, toca el botón Compartir para guardar como PDF.', 5000);
-    setTimeout(() => window.print(), 300);
+    const venc = list.filter(isVencida).length;
+    const doc = PDF.create();
+    const M = doc.M, TW = doc.contentW;
+
+    // Encabezado
+    doc.rect(M, doc.y, TW, 4, { fill: brand });
+    doc.y += 12;
+    doc.text(M, doc.y, name, { size: 18, bold: true, color: brand });
+    doc.text(M + TW, doc.y + 4, `Generado el ${longDate(today()).toLowerCase()}`, { size: 9, color: '#6b7280', align: 'right' });
+    doc.y += 24;
+    doc.text(M, doc.y, 'Reporte de gestiones', { size: 12, bold: true });
+    doc.y += 16;
+    doc.text(M, doc.y, filtersDescription(), { size: 8.5, color: '#6b7280', maxW: TW });
+    doc.y += 20;
+
+    // Indicadores
+    const kpis = [
+      ['Gestiones', String(list.length), brand],
+      ['Vencidas', String(venc), '#dc2626'],
+      ['En curso', String(list.filter(g => g.estatus === 'curso').length), EST_HEX.curso],
+      ['Detenido', String(list.filter(g => g.estatus === 'detenido').length), EST_HEX.detenido],
+      ['Terminado', String(list.filter(g => g.estatus === 'terminado').length), EST_HEX.terminado],
+      ['Monto estimado', money(monto), '#1f2933']
+    ];
+    const gap = 8, bw = (TW - gap * (kpis.length - 1)) / kpis.length, bh = 46;
+    kpis.forEach(([lbl, val, col], i) => {
+      const x = M + i * (bw + gap);
+      doc.rect(x, doc.y, bw, bh, { fill: '#f5f7fa', stroke: '#d9dee5' });
+      doc.rect(x, doc.y, 3, bh, { fill: col });
+      doc.text(x + 10, doc.y + 8, lbl, { size: 8, color: '#6b7280', maxW: bw - 14 });
+      doc.text(x + 10, doc.y + 22, val, { size: i === 5 ? 12 : 16, bold: true, color: col, maxW: bw - 14 });
+    });
+    doc.y += bh + 18;
+
+    // Resumen (gráfica + tabla)
+    const grpName = GROUP_LABEL[by].toLowerCase();
+    doc.text(M, doc.y, `Resumen por ${grpName}`, { size: 11, bold: true });
+    doc.y += 16;
+    doc.bars(rows.slice(0, 12).map(r => ({ label: r.label, value: r.total, suffix: `  (${Math.round(r.total / list.length * 100)}%)`, color: brand })));
+    const sumCols = [{ header: GROUP_LABEL[by], w: 0.30 }, { header: 'Total', w: 0.07, align: 'right' }, { header: '%', w: 0.06, align: 'right' },
+      ...ESTATUS.map(e => ({ header: e.label, w: 0.08, align: 'right' })), { header: 'Vencidas', w: 0.07, align: 'right' }, { header: 'Monto', w: 0.10, align: 'right' }];
+    const sumRows = rows.map(r => [r.label, r.total, `${Math.round(r.total / list.length * 100)}%`, ...ESTATUS.map(e => r.est[e.id] || 0), r.vencidas, money(r.monto)]);
+    const tot = ['Total', list.length, '100%', ...ESTATUS.map(e => list.filter(g => g.estatus === e.id).length), venc, money(monto)];
+    doc.ensure(60);
+    doc.table(sumCols, sumRows, { headFill: brand, totalRow: tot });
+
+    // Detalle
+    doc.ensure(60);
+    doc.text(M, doc.y, `Detalle (${list.length} ${list.length === 1 ? 'gestión' : 'gestiones'})`, { size: 11, bold: true });
+    doc.y += 16;
+    const detCols = [
+      { header: 'Folio', w: 0.05 }, { header: 'Solicitante', w: 0.14 }, { header: 'Responsable', w: 0.12 },
+      { header: 'Dependencia', w: 0.19 }, { header: 'Colonia', w: 0.12 },
+      { header: 'Estado', w: 0.14, color: r => r[9] ? '#dc2626' : (EST_HEX[r[10]] || '#1f2933'), bold: true },
+      { header: 'Ingreso', w: 0.07 }, { header: 'Límite', w: 0.07 }, { header: 'Monto', w: 0.10, align: 'right' }
+    ];
+    const detRows = list.map(g => [
+      '#' + g.id, dash(g.solicitante), dash(g.responsable),
+      g.dependencia ? g.dependencia + (g.area ? ' · ' + g.area : '') : '—',
+      dash(g.colonia), (ESTATUS_LABEL[g.estatus] || '') + (isVencida(g) ? ' · Vencida' : ''),
+      fmtDate(g.fechaIngreso), fmtDate(g.fechaLimite), g.monto ? money(g.monto) : '—',
+      isVencida(g), g.estatus
+    ]);
+    doc.table(detCols, detRows, { headFill: brand });
+
+    const blob = doc.blob({ footer: `${name} · Reporte de gestiones · ${fmtDate(today())}` });
+    await deliverFile(blob, `reporte-gestiones-${today()}.pdf`);
   }
 
   // ================= Configuración =================
