@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '15 · 30/11/2026';
+  const APP_VERSION = '16 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -565,6 +565,132 @@
 
   const ICON_BARS = '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="2" y="3" width="11" height="3.2" rx="1.2"/><rect x="2" y="8.4" width="16" height="3.2" rx="1.2"/><rect x="2" y="13.8" width="7" height="3.2" rx="1.2"/></svg>';
   const ICON_DONUT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3.4" aria-hidden="true"><path d="M10 3.3a6.7 6.7 0 1 1-6.4 4.6"/><path d="M4.6 5.2A6.7 6.7 0 0 1 8.2 3.5" opacity=".45"/></svg>';
+  // ---- Exportar el tablero del Inicio a PDF (con los filtros puestos) ----
+  function dashFiltersText() {
+    const df = dashFilters();
+    const lbl = id => { const o = $(id).selectedOptions[0]; return o ? o.textContent.replace('⚠ ', '') : ''; };
+    const parts = [];
+    if (df.desde || df.hasta) parts.push(`Ingreso: ${df.desde ? fmtDate(df.desde) : 'inicio'} a ${df.hasta ? fmtDate(df.hasta) : 'hoy'}`);
+    [['estatus', 'Estado', 'dEstatus'], ['responsable', 'Responsable', 'dResponsable'], ['dependencia', 'Dependencia', 'dDependencia'], ['prioridad', 'Prioridad', 'dPrioridad'],
+      ['medio', 'Medio', 'dMedio'], ['fuente', 'Fuente', 'dFuente'], ['colonia', 'Colonia', 'dColonia']].forEach(([k, t, id]) => { if (df[k]) parts.push(`${t}: ${lbl(id)}`); });
+    return parts.length ? 'Filtros: ' + parts.join(' · ') : 'Sin filtros (todas las gestiones)';
+  }
+
+  async function exportDashboardPdf() {
+    const df = dashFilters();
+    const L = applyFilters(data.gestiones, df);
+    if (!L.length) return toast('No hay gestiones con estos filtros.');
+    const name = (getPrefs().nombre || '').trim() || DEFAULT_NAME;
+    const brand = getPrefs().tema === 'oscuro' ? '#1f3a5f' : (cssVar('--primary') || '#1f3a5f');
+    const EST_HEX = { capturado: '#2563eb', curso: '#0e7490', detenido: '#7c3aed', terminado: '#15803d', cancelado: '#b91c1c' };
+    const doc = PDF.create();
+    const M = doc.M, TW = doc.contentW;
+
+    doc.rect(M, doc.y, TW, 4, { fill: brand });
+    doc.y += 12;
+    doc.text(M, doc.y, name, { size: 18, bold: true, color: brand });
+    doc.text(M + TW, doc.y + 4, `Generado el ${longDate(today()).toLowerCase()}`, { size: 9, color: '#6b7280', align: 'right' });
+    doc.y += 24;
+    doc.text(M, doc.y, 'Tablero de gestiones', { size: 12, bold: true });
+    doc.y += 16;
+    doc.text(M, doc.y, dashFiltersText(), { size: 8.5, color: '#6b7280', maxW: TW });
+    doc.y += 20;
+
+    // Indicadores
+    const abiertas = L.filter(g => !CERRADOS.includes(g.estatus)).length;
+    const kpis = [
+      ['Total de gestiones', L.length, brand, plural(abiertas, 'abierta')],
+      ['Tareas vencidas', L.filter(isVencida).length, '#dc2626', 'Pasaron su fecha límite'],
+      ['En curso', L.filter(g => g.estatus === 'curso').length, EST_HEX.curso, plural(L.filter(g => g.estatus === 'curso' && isVencida(g)).length, 'vencida')],
+      ['Detenido', L.filter(g => g.estatus === 'detenido').length, EST_HEX.detenido, plural(L.filter(g => g.estatus === 'detenido' && isVencida(g)).length, 'vencida')],
+      ['Terminado', L.filter(g => g.estatus === 'terminado').length, EST_HEX.terminado, '']
+    ];
+    const gap = 8, bw = (TW - gap * (kpis.length - 1)) / kpis.length, bh = 54;
+    kpis.forEach(([lbl, val, col, sub], i) => {
+      const x = M + i * (bw + gap);
+      doc.rect(x, doc.y, bw, bh, { fill: '#f5f7fa', stroke: '#d9dee5' });
+      doc.rect(x, doc.y, 3, bh, { fill: col });
+      doc.text(x + 10, doc.y + 8, lbl, { size: 8, color: '#6b7280', maxW: bw - 14 });
+      doc.text(x + 10, doc.y + 20, String(val), { size: 18, bold: true, color: col });
+      if (sub) doc.text(x + 10, doc.y + 41, sub, { size: 7.5, color: '#6b7280', maxW: bw - 14 });
+    });
+    doc.y += bh + 18;
+
+    // Dos círculos: por estado y por responsable
+    const half = (TW - 20) / 2;
+    const estSlices = ESTATUS.map(e => ({ label: e.label, value: L.filter(g => g.estatus === e.id).length, color: EST_HEX[e.id] }));
+    const rg = respGroups(L);
+    const named = rg.filter(r => r.key !== '~');
+    const respSlices = named.slice(0, 8).map(r => ({ label: r.label, value: r.total, color: r.color }));
+    if (named.length > 8) respSlices.push({ label: `Otros (${named.length - 8})`, value: named.slice(8).reduce((a, r) => a + r.total, 0), color: '#cbd5e1' });
+    const sin = rg.find(r => r.key === '~');
+    if (sin) respSlices.push({ label: 'Sin asignar', value: sin.total, color: GRAY });
+    const top = doc.y;
+    [[M, 'Tareas por estado', estSlices], [M + half + 20, 'Tareas por responsable', respSlices]].forEach(([x, title, sl]) => {
+      doc.rect(x, top, half, 170, { stroke: '#d9dee5' });
+      doc.text(x + 12, top + 10, title, { size: 10.5, bold: true });
+      doc.donut(x + 80, top + 100, 56, 34, sl, { center: String(L.length), sub: 'gestiones' });
+      doc.legend(x + 160, top + 40, half - 175, sl.slice(0, 9));
+    });
+    doc.y = top + 186;
+
+    // Barras por responsable (apiladas por estado)
+    doc.ensure(60);
+    doc.text(M, doc.y, 'Tareas por responsable y estado', { size: 10.5, bold: true });
+    let lx = M + 200;
+    ESTATUS.forEach(e => { doc.rect(lx, doc.y + 2, 8, 8, { fill: EST_HEX[e.id] }); lx += 12 + doc.text(lx + 12, doc.y + 1, e.label, { size: 8, color: '#6b7280' }) + 14; });
+    doc.y += 18;
+    const maxT = Math.max(1, ...rg.map(r => r.total));
+    const labelW = 170, trackW = TW - labelW - 70, barH = 13;
+    rg.forEach(r => {
+      doc.ensure(barH + 6);
+      doc.text(M, doc.y + 2, r.label, { size: 8.5, maxW: labelW - 8 });
+      let x = M + labelW;
+      const full = trackW * r.total / maxT;
+      ESTATUS.forEach(e => {
+        const n = r.est[e.id] || 0;
+        if (!n) return;
+        const w = full * n / r.total;
+        doc.rect(x, doc.y, w, barH, { fill: EST_HEX[e.id] });
+        x += w;
+      });
+      doc.text(M + labelW + trackW + 8, doc.y + 2, String(r.total) + (r.vencidas ? `  (${r.vencidas} venc.)` : ''), { size: 8.5, bold: true });
+      doc.y += barH + 6;
+    });
+    doc.y += 10;
+
+    // Zonas con más gestiones
+    const zonas = new Map();
+    L.forEach(g => {
+      if (!g.colonia) return;
+      const k = MapaGeo.normColonia(g.colonia);
+      const z = zonas.get(k) || { label: g.colonia, value: 0 };
+      z.value++;
+      zonas.set(k, z);
+    });
+    const zt = [...zonas.values()].sort((a, b) => b.value - a.value).slice(0, 10);
+    if (zt.length) {
+      doc.ensure(40);
+      doc.text(M, doc.y, 'Zonas con más gestiones', { size: 10.5, bold: true });
+      doc.y += 18;
+      doc.bars(zt.map(z => ({ label: z.label, value: z.value, color: '#dc2626' })), { labelW: 170 });
+    }
+
+    // Próximos eventos
+    const hoy = today();
+    const prox = data.eventos.filter(ev => ev.fecha && ev.fecha >= hoy).sort((a, b) => (a.fecha + (a.hora || '')).localeCompare(b.fecha + (b.hora || ''))).slice(0, 10);
+    if (prox.length) {
+      doc.ensure(60);
+      doc.text(M, doc.y, 'Próximos eventos', { size: 10.5, bold: true });
+      doc.y += 16;
+      doc.table([{ header: 'Fecha', w: 0.12 }, { header: 'Hora', w: 0.07 }, { header: 'Evento', w: 0.35 }, { header: 'Colonia / lugar', w: 0.32 }, { header: 'Gestiones', w: 0.14, align: 'right' }],
+        prox.map(ev => [fmtDate(ev.fecha), ev.hora || '—', ev.titulo || 'Evento', [ev.colonia, ev.lugar].filter(Boolean).join(' · ') || '—', (ev.gestiones || []).length]),
+        { headFill: brand });
+    }
+
+    await deliverFile(doc.blob({ footer: `${name} · Tablero de gestiones · ${fmtDate(today())}` }), `tablero-${today()}.pdf`);
+  }
+
   // Cada gráfica puede verse en círculo o en barras (se recuerda la elección)
   function chartMode(kind) { return ((getPrefs().charts || {})[kind]) || 'donut'; }
   function setChartMode(kind, mode) {
@@ -1901,6 +2027,7 @@
     $('legendResp').addEventListener('click', e => { const li = e.target.closest('[data-resp]'); if (li && li.dataset.resp !== '__otros') toggleDash('dResponsable', li.dataset.resp); });
     $('respBars').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r) toggleDash('dResponsable', r.dataset.resp); });
     $('dViewList').addEventListener('click', () => goGestiones({}));
+    $('dExportPdf').addEventListener('click', exportDashboardPdf);
     document.querySelectorAll('.icon-toggle[data-chart]').forEach(b => b.addEventListener('click', () => setChartMode(b.dataset.chart, b.dataset.next || 'bars')));
     $('barsEstado').addEventListener('click', e => { const r = e.target.closest('[data-est]'); if (r) toggleDash('dEstatus', r.dataset.est); });
     $('barsResp').addEventListener('click', e => { const r = e.target.closest('[data-resp]'); if (r && r.dataset.resp !== '__otros') toggleDash('dResponsable', r.dataset.resp); });

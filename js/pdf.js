@@ -132,6 +132,51 @@ const PDF = (() => {
         });
         doc.y += 6;
       },
+      // Dona: ángulos en pantalla desde arriba y en sentido del reloj
+      donut(cx, cy, R, r, slices, { center = '', sub = '' } = {}) {
+        const total = slices.reduce((a, x) => a + x.value, 0);
+        const Y = v => (height - v).toFixed(2);
+        const P = (rad, a) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+        const arc = (rad, a0, a1) => { // curvas Bézier de a0 a a1
+          let ops = '';
+          const n = Math.max(1, Math.ceil(Math.abs(a1 - a0) / (Math.PI / 2)));
+          const d = (a1 - a0) / n;
+          for (let i = 0; i < n; i++) {
+            const s0 = a0 + d * i, s1 = s0 + d, k = 4 / 3 * Math.tan(d / 4);
+            const [x0, y0] = P(rad, s0), [x3, y3] = P(rad, s1);
+            const x1 = x0 - k * rad * Math.sin(s0), y1 = y0 + k * rad * Math.cos(s0);
+            const x2 = x3 + k * rad * Math.sin(s1), y2 = y3 - k * rad * Math.cos(s1);
+            ops += ` ${x1.toFixed(2)} ${Y(y1)} ${x2.toFixed(2)} ${Y(y2)} ${x3.toFixed(2)} ${Y(y3)} c`;
+          }
+          return ops;
+        };
+        if (!total) {
+          doc.text(cx, cy - 4, 'Sin datos', { size: 9, color: '#6b7280', align: 'center' });
+          return;
+        }
+        let a = -Math.PI / 2;
+        slices.filter(x => x.value > 0).forEach(x => {
+          const da = (x.value / total) * Math.PI * 2;
+          const a1 = a + da - (slices.filter(z => z.value > 0).length > 1 ? 0.012 : 0);
+          const [ox, oy] = P(R, a), [ix, iy] = P(r, a1);
+          page.ops.push(`${rgb(x.color)} rg ${ox.toFixed(2)} ${Y(oy)} m${arc(R, a, a1)} ${ix.toFixed(2)} ${Y(iy)} l${arc(r, a1, a)} h f`);
+          a += da;
+        });
+        if (center) doc.text(cx, cy - 12, center, { size: 18, bold: true, align: 'center' });
+        if (sub) doc.text(cx, cy + 8, sub, { size: 8, color: '#6b7280', align: 'center' });
+      },
+      // Leyenda en lista (cuadro de color, texto, número y %)
+      legend(x, y, w, items, { size = 8.5, rowH = 14 } = {}) {
+        const total = items.reduce((a, i) => a + i.value, 0);
+        items.forEach((it, i) => {
+          const yy = y + i * rowH;
+          doc.rect(x, yy + 2, 8, 8, { fill: it.color });
+          doc.text(x + 14, yy + 1, it.label, { size, maxW: w - 80 });
+          doc.text(x + w - 34, yy + 1, String(it.value), { size, bold: true, align: 'right' });
+          doc.text(x + w, yy + 1, `${total ? Math.round(it.value / total * 100) : 0}%`, { size, color: '#6b7280', align: 'right' });
+        });
+        return items.length * rowH;
+      },
       // Arma el archivo PDF
       blob({ footer } = {}) {
         if (footer) pages.forEach((p, i) => {
