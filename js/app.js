@@ -23,7 +23,7 @@
   ];
   const PALETTE = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2', '#65a30d', '#ea580c', '#4f46e5', '#be123c'];
   const GRAY = '#94a3b8';
-  const APP_VERSION = '19 · 30/11/2026';
+  const APP_VERSION = '20 · 30/11/2026';
   const DEFAULT_NAME = 'Gestor-S';
   const PREFS_KEY = 'panel.prefs';
   const LOCK_WHEN_HIDDEN_MS = 30 * 1000;
@@ -1826,8 +1826,9 @@
       <label>Columnas<select class="input" data-pv="cols"><option value="">— ninguna —</option>${opt(pv.cols, PV_DIMS, {})}</select></label>
       <label>Valor<select class="input" data-pv="val">${opt(pv.val, Object.keys(PV_VALS), PV_VALS)}</select></label>
       <label>Mostrar como<select class="input" data-pv="show">${opt(pv.show, Object.keys(PV_SHOW), PV_SHOW)}</select></label>
-      <button type="button" class="pv-del" data-pv-del="${i}" aria-label="Quitar">✕</button></div>`).join('');
+      <button type="button" class="pv-del" data-pv-del="${i}" aria-label="Quitar esta tabla">✕ Quitar</button></div>`).join('');
     $('rbPivotsHint').classList.toggle('hidden', pivots.length > 0);
+    $('rbPivotActions').classList.toggle('hidden', !pivots.length);
   }
   // Calcula una tabla dinámica: filas × columnas con el valor elegido
   function computePivot(list, pv, defs = dimDefs()) {
@@ -2554,6 +2555,21 @@
       cfg.pivots.splice(Number(d.dataset.pvDel), 1);
       renderPivotRows(cfg.pivots);
       saveBuilder();
+    });
+    $('rbPivotsClear').addEventListener('click', async () => {
+      if (!(await confirmBox('¿Borrar todas las tablas dinámicas de este reporte?', 'Borrar', true))) return;
+      renderPivotRows([]);
+      await saveBuilder();
+      toast('Tablas dinámicas borradas');
+    });
+    $('rbPivotsSave').addEventListener('click', async () => {
+      await saveBuilder();
+      const cur = $('rbTpl').value;
+      if (cur !== '') { // si estás usando una plantilla, también se actualiza
+        data.config.plantillas[Number(cur)].cfg = readBuilder();
+        await persist();
+        toast(`Guardado en la plantilla “${data.config.plantillas[Number(cur)].nombre}”.`);
+      } else toast('Tablas dinámicas guardadas');
     });
     $('rbAddPivot').addEventListener('click', () => {
       const cfg = readBuilder();
